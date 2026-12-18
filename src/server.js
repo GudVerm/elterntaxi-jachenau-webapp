@@ -16,7 +16,8 @@ app.use(express.json({ limit: '50kb' }));
 app.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('X-Frame-Options', 'DENY');
-  res.set('Referrer-Policy', 'same-origin');
+  // OSM-Kachelserver verlangen einen Referer (Tile Usage Policy), daher nicht 'same-origin'
+  res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
 

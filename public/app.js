@@ -306,8 +306,9 @@ function viewRoute() {
       Haltestellenreihenfolge nach MVV-Fahrplan Linie 395.</p>`;
   if (map) { map.remove(); map = null; }
   map = L.map('map', { scrollWheelZoom: false });
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 18, attribution: '© OpenStreetMap-Mitwirkende',
+  // OpenStreetMap-Kacheln: Der Server verlangt einen Referer, sonst kommt "Access blocked".
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '© OpenStreetMap-Mitwirkende', referrerPolicy: 'strict-origin-when-cross-origin',
   }).addTo(map);
   const pts = state.stops.map((s) => [s.lat, s.lon]);
   L.polyline(pts, { color: '#1f6f4a', weight: 4, opacity: .7 }).addTo(map);
