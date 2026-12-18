@@ -372,6 +372,7 @@ app.post('/api/admin/:type/:id/:decision', requireAdmin, wrap((req) => {
 
 // ---------- Statische Dateien ----------
 app.use('/vendor/leaflet', express.static(path.join(path.dirname(require.resolve('leaflet/package.json')), 'dist')));
+app.use('/vendor/figtree', express.static(path.dirname(require.resolve('@fontsource-variable/figtree/package.json'))));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
