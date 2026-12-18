@@ -1,0 +1,181 @@
+// Testet die Supabase-Datenbanklogik (supabase/migrations) gegen ein lokales PostgreSQL.
+//   TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm test
+// Ohne TEST_DATABASE_URL wird der Test übersprungen.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const URL = process.env.TEST_DATABASE_URL;
+const root = path.join(__dirname, '..', 'supabase');
+
+test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik', { skip: !URL && 'TEST_DATABASE_URL fehlt' }, async () => {
+  const { Client } = require('pg');
+  const admin = new Client({ connectionString: URL });
+  await admin.connect();
+  const dbName = `elterntaxi_test_${process.pid}`;
+  await admin.query(`CREATE DATABASE ${dbName}`);
+  const u = new globalThis.URL(URL); u.pathname = `/${dbName}`;
+  const pg = new Client({ connectionString: u.toString() });
+  await pg.connect();
+  try {
+    await pg.query(fs.readFileSync(path.join(root, 'tests', 'supabase-stub.sql'), 'utf8'));
+    for (const f of fs.readdirSync(path.join(root, 'migrations')).sort()) {
+      await pg.query(fs.readFileSync(path.join(root, 'migrations', f), 'utf8'));
+    }
+
+    // Aufruf einer RPC-Funktion als angemeldeter Nutzer (wie über supabase.rpc)
+    async function rpc(uid, fn, args = {}) {
+      const names = Object.keys(args);
+      const sql = `SELECT public.${fn}(${names.map((n, i) => `${n} => $${i + 1}`).join(', ')}) AS r`;
+      await pg.query('BEGIN');
+      try {
+        await pg.query(`SET LOCAL ROLE ${uid ? 'authenticated' : 'anon'}`);
+        await pg.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [uid || '']);
+        const { rows } = await pg.query(sql, names.map((n) => args[n]));
+        await pg.query('COMMIT');
+        return rows[0].r;
+      } catch (e) {
+        await pg.query('ROLLBACK');
+        throw e;
+      }
+    }
+    const as = (uid) => (fn, args) => rpc(uid, fn, args);
+    const rejects = (p, re) => assert.rejects(p, re);
+    // Registrierung, wie sie Supabase Auth beim signUp ausführt
+    async function signUp(email, meta) {
+      const { rows } = await pg.query('INSERT INTO auth.users (email, raw_user_meta_data) VALUES ($1, $2) RETURNING id', [email, meta]);
+      return rows[0].id;
+    }
+    async function seedAdmin(name, email) {
+      const id = await signUp(email, { name, phone: '+49 170 0000000' });
+      await pg.query(`UPDATE public.profiles SET role = 'admin', status = 'active' WHERE id = $1`, [id]);
+      return id;
+    }
+
+    // Direktzugriff auf Tabellen ist gesperrt, Haltestellen sind lesbar
+    await pg.query('BEGIN'); await pg.query('SET LOCAL ROLE authenticated');
+    await assert.rejects(pg.query('SELECT * FROM public.profiles'), /permission denied/);
+    await pg.query('ROLLBACK');
+    await pg.query('BEGIN'); await pg.query('SET LOCAL ROLE anon');
+    assert.ok((await pg.query('SELECT * FROM public.stops')).rows.length >= 20);
+    await pg.query('ROLLBACK');
+
+    const a1 = as(await seedAdmin('Anna Admin', 'anna@test.de'));
+    const a2 = as(await seedAdmin('Bernd Admin', 'bernd@test.de'));
+
+    // Registrierung mit Pflichtangaben
+    await rejects(signUp('max@test.de', { name: 'Max', phone: '0170 1' }), /Vor- und Nachnamen/);
+    const maxId = await signUp('Max@Test.de', { name: 'Max Fahrer', phone: '+49 170 1111111', is_driver: true });
+    const paulaId = await signUp('paula@test.de', { name: 'Paula Mutter', phone: '+49 170 2222222',
+      children: [{ name: 'Lena Mutter', school_class: '3b', home_stop: 'laich' }, { name: 'Tom Mutter' }] });
+    const driver = as(maxId); const parent = as(paulaId); const guest = as(null);
+
+    const me = await driver('me');
+    assert.equal(me.user.email, 'max@test.de');
+    assert.equal(me.user.status, 'pending');
+    assert.equal((await parent('me')).children.length, 2);
+    assert.deepEqual(await guest('me'), { user: null });
+
+    // Vor Freigabe: keine Fahrten; Gäste dürfen gar nichts
+    await rejects(driver('list_rides'), /Freigabe/);
+    await rejects(guest('list_rides'), /permission denied/);
+
+    // Vier-Augen: ein Admin reicht nicht, doppelt geht nicht
+    let r = await a1('admin_decide', { p_type: 'user', p_id: maxId, p_decision: 'approve' });
+    assert.equal(r.status, 'pending');
+    await rejects(a1('admin_decide', { p_type: 'user', p_id: maxId, p_decision: 'approve' }), /bereits entschieden/);
+    await rejects(driver('list_rides'), /Freigabe/);
+    await rejects(driver('admin_overview'), /Nur für Admins/);
+    r = await a2('admin_decide', { p_type: 'user', p_id: maxId, p_decision: 'approve' });
+    assert.equal(r.status, 'active');
+    await a1('admin_decide', { p_type: 'user', p_id: paulaId, p_decision: 'approve' });
+    await a2('admin_decide', { p_type: 'user', p_id: paulaId, p_decision: 'approve' });
+
+    // Admin-angelegter Nutzer (Edge Function): Anleger hat schon die 1. Freigabe
+    const claraId = await signUp('clara@test.de', { name: 'Clara Admin', phone: '+49 170 3333333' });
+    await pg.query('SELECT public.admin_register_created_user($1, $2, $3)', [(await a1('me')).user.id, claraId, 'admin']);
+    await rejects(a1('admin_decide', { p_type: 'user', p_id: claraId, p_decision: 'approve' }), /bereits entschieden/);
+    const ov = await a1('admin_overview');
+    const clara = ov.users.find((x) => x.email === 'clara@test.de');
+    assert.equal(clara.role, 'admin');
+    assert.equal(clara.self_registered, false);
+    assert.equal(clara.created_by_name, 'Anna Admin');
+    assert.equal(clara.can_decide, false);
+    assert.equal(ov.users.find((x) => x.email === 'clara@test.de').approvals.length, 1);
+
+    // Kinder: Lena freigeben, Tom nicht
+    const lena = ov.children.find((c) => c.name === 'Lena Mutter'); const tom = ov.children.find((c) => c.name === 'Tom Mutter');
+    await a1('admin_decide', { p_type: 'child', p_id: String(lena.id), p_decision: 'approve' });
+    await a2('admin_decide', { p_type: 'child', p_id: String(lena.id), p_decision: 'approve' });
+
+    // Fahrt anbieten mit 1 Platz
+    const depart = new Date(Date.now() + 3600e3).toISOString();
+    r = await driver('create_ride', { p_from_stop: 'jachenau-post', p_to_stop: 'lenggries-schule', p_depart_at: depart, p_seats: 1 });
+    const rideId = r.id;
+    await rejects(driver('create_ride', { p_from_stop: 'x', p_to_stop: 'lenggries-schule', p_depart_at: depart, p_seats: 1 }), /Unbekannte Haltestelle/);
+    await rejects(driver('create_ride', { p_from_stop: 'laich', p_to_stop: 'laich', p_depart_at: depart, p_seats: 1 }), /unterschiedliche/);
+    await rejects(driver('create_ride', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_at: new Date(Date.now() + 20 * 864e5).toISOString(), p_seats: 1 }), /14 Tage/);
+
+    let list = await parent('list_rides');
+    assert.equal(list.length, 1);
+    assert.equal(list[0].free, 1);
+    assert.equal(list[0].driver_name, 'Max Fahrer');
+    assert.equal(list[0].own, false);
+
+    // nicht freigegebenes Kind kann nicht gebucht werden
+    await rejects(parent('book_ride', { p_ride_id: rideId, p_child_ids: [tom.id] }), /noch nicht von zwei Admins/);
+    // zu viele Plätze
+    await rejects(parent('book_ride', { p_ride_id: rideId, p_child_ids: [lena.id], p_self: true }), /Nur noch 1/);
+    // Fahrer kann sich nicht selbst buchen
+    await rejects(driver('book_ride', { p_ride_id: rideId, p_self: true }), /eigene Fahrt/);
+    // fremdes Kind
+    await rejects(a1('book_ride', { p_ride_id: rideId, p_child_ids: [lena.id] }), /eigenen Kinder/);
+    r = await parent('book_ride', { p_ride_id: rideId, p_child_ids: [lena.id] });
+    assert.equal(r.free_after, 0);
+
+    // Auto voll -> verschwindet aus der Übersicht
+    assert.equal((await parent('list_rides')).length, 0);
+
+    // Fahrer sieht Mitfahrer mit Telefonnummer, Mitfahrer sieht Fahrer-Telefon
+    const mine = await driver('my_rides');
+    assert.equal(mine.driving[0].passengers[0].child_name, 'Lena Mutter');
+    assert.equal(mine.driving[0].passengers[0].parent_phone, '+49 170 2222222');
+    const pb = await parent('my_rides');
+    assert.equal(pb.booked[0].driver_phone, '+49 170 1111111');
+
+    // Statistik: öffentlich nur Zahlen, Freigegebene sehen Vornamen
+    const sGuest = await guest('stats');
+    assert.deepEqual(sGuest, { rides: 1, seats: 1 });
+    const sUser = await parent('stats');
+    assert.deepEqual(sUser.top_drivers, [{ first_name: 'Max', rides: 1 }]);
+
+    // Stornieren -> Fahrt erscheint wieder; Fremde dürfen nicht stornieren
+    await rejects(a1('cancel_booking', { p_booking_id: pb.booked[0].booking_id }), /Keine Berechtigung/);
+    await parent('cancel_booking', { p_booking_id: pb.booked[0].booking_id });
+    assert.equal((await parent('list_rides')).length, 1);
+
+    // Fahrt absagen -> verschwindet
+    await rejects(parent('cancel_ride', { p_ride_id: rideId }), /Nur der Fahrer/);
+    await driver('cancel_ride', { p_ride_id: rideId });
+    assert.equal((await parent('list_rides')).length, 0);
+
+    // Ablehnung durch einen Admin reicht
+    r = await a2('admin_decide', { p_type: 'child', p_id: String(tom.id), p_decision: 'reject', p_comment: 'unklar' });
+    assert.equal(r.status, 'rejected');
+
+    // Admin legt Kind an -> braucht zweiten Admin
+    r = await a1('admin_create_child', { p_parent_id: paulaId, p_name: 'Ida Mutter' });
+    await rejects(a1('admin_decide', { p_type: 'child', p_id: String(r.id), p_decision: 'approve' }), /bereits entschieden/);
+    assert.equal((await a2('admin_decide', { p_type: 'child', p_id: String(r.id), p_decision: 'approve' })).status, 'active');
+
+    // Deaktivieren sperrt den Zugang sofort
+    await a1('admin_disable', { p_type: 'user', p_id: paulaId });
+    await rejects(parent('list_rides'), /Bitte anmelden/);
+    await rejects(a1('admin_disable', { p_type: 'user', p_id: (await a1('me')).user.id }), /selbst/);
+  } finally {
+    await pg.end();
+    await admin.query(`DROP DATABASE ${dbName}`);
+    await admin.end();
+  }
+});
