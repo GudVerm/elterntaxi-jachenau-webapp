@@ -84,6 +84,14 @@ tx(() => {
   ride(anna, 'jachenau-muehle', 'lenggries-schule', 38, 4, 'Treffpunkt am Wartehäuschen');
   const r5 = ride(max, 'lenggries-schule', 'jachenau-post', 44, 2, null);
   book(r5, lisa, 'Emil Bauer');
+
+  // Vergangene Fahrten für die Statistik auf der Startseite
+  const past = [[max, 2], [max, 1], [paula, 2], [max, 1], [sepp, 1], [paula, 1], [max, 2], [anna, 1]];
+  past.forEach(([driver, n], i) => {
+    const rid = ride(driver, 'jachenau-post', 'lenggries-schule', -24 * (i + 1) - 17, 3, null);
+    const pax = [[paula, 'Mia Gerg'], [lisa, 'Emil Bauer'], [sepp, 'Toni Rieger']].filter(([p]) => p !== driver);
+    pax.slice(0, n).forEach(([p, kid]) => book(rid, p, kid));
+  });
 });
 
 console.log(`Demo-Daten angelegt. Passwort für alle Konten: test1234
@@ -91,4 +99,5 @@ console.log(`Demo-Daten angelegt. Passwort für alle Konten: test1234
 Admins:          anna@demo.de, bernd@demo.de, clara@demo.de
 Eltern (aktiv):  max@demo.de, paula@demo.de, sepp@demo.de, lisa@demo.de (lisa fährt nicht selbst)
 Wartend:         franz@demo.de (0/2 Freigaben), vroni@demo.de (1/2)
-Fahrten:         5 Stück in den nächsten 2 Tagen, eine davon voll (taucht nicht in der Übersicht auf)`);
+Fahrten:         5 Stück in den nächsten 2 Tagen, eine davon voll (taucht nicht in der Übersicht auf),
+                 dazu 8 vergangene Fahrten für die Statistik`);

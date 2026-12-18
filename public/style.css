@@ -189,6 +189,24 @@ legend { font-weight: 650; font-size: .92rem; padding: 0; margin-bottom: .45rem;
 .steps strong { display: block; }
 .steps span { color: var(--muted); font-size: .92rem; }
 
+/* ---------- Statistik ---------- */
+.stats { display: grid; gap: 1rem; margin-bottom: 1.25rem; background: linear-gradient(135deg, var(--brand-50) 0%, #fff 70%); }
+@media (min-width: 720px) { .stats.with-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: center; } }
+.stat-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.stat { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: .75rem .9rem; }
+.stat strong { display: block; font-size: 1.9rem; font-weight: 800; line-height: 1.05; color: var(--brand-700); font-variant-numeric: tabular-nums; }
+.stat span { font-size: .85rem; color: var(--muted); font-weight: 600; }
+.stat-top h3 { display: flex; align-items: center; gap: .4rem; font-size: .95rem; margin: 0 0 .5rem; }
+.stat-top h3 .icon { width: 18px; height: 18px; color: var(--sun-800); }
+.top-drivers { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.top-drivers li { display: flex; align-items: center; gap: .6rem; padding: .35rem .55rem; border-radius: 10px; background: #fff; border: 1px solid var(--line); }
+.top-drivers .rank { width: 1.6rem; height: 1.6rem; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .85rem;
+  background: #eef1ef; color: #3c4a43; flex: none; }
+.top-drivers .rank-1 .rank { background: var(--sun-500); color: #3d2a00; }
+.top-drivers .rank-2 .rank { background: var(--brand-100); color: var(--brand-900); }
+.top-drivers .who { font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-drivers .cnt { font-size: .85rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
 /* ---------- Fahrten ---------- */
 .day { display: flex; align-items: baseline; gap: .6rem; margin: 1.6rem 0 .6rem; font-size: 1rem; font-weight: 800; }
 .day:first-of-type { margin-top: .5rem; }
@@ -302,3 +320,5 @@ legend { font-weight: 650; font-size: .92rem; padding: 0; margin-bottom: .45rem;
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .nowrap { white-space: nowrap; }
+.login-stats .stats { margin: .85rem 0 0; }
+@media (min-width: 760px) { .login-stats { padding: 0 2rem; } }

@@ -44,6 +44,7 @@ const ICONS = {
   note: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
   ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
   key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+  trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.7V17c0 .6-.5 1-1 1.2C7.8 18.8 7 20.2 7 22M14 14.7V17c0 .6.5 1 1 1.2 1.2.6 2 2 2 3.8"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
   baby: '<path d="M9 12h.01M15 12h.01M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M19 6.3a9 9 0 0 1 1.8 3.9 2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/>',
 };
 const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -183,7 +184,12 @@ function viewLogin() {
         </ol>
         <a class="btn secondary block" href="#/registrieren">${icon('userPlus')}Jetzt registrieren</a>
       </div>
-    </div>`;
+    </div>
+    <div id="stats-slot" class="login-stats"></div>`;
+  loadStats().then((st) => {
+    const slot = document.getElementById('stats-slot');
+    if (slot && st && st.rides > 0) slot.innerHTML = statsBlock(st);
+  });
   bindForm(document.getElementById('login'), async (d) => {
     await api('/login', { method: 'POST', body: d });
     await refreshMe();
@@ -245,6 +251,25 @@ function viewRegister() {
   });
 }
 
+// ---------- Statistik (Startseite) ----------
+const fmtNum = (n) => Number(n || 0).toLocaleString('de-DE');
+function statsBlock(st) {
+  if (!st) return '';
+  const tiles = `<div class="stat-tiles">
+      <div class="stat"><strong>${fmtNum(st.rides)}</strong><span>${st.rides === 1 ? 'Fahrt' : 'Fahrten'} organisiert</span></div>
+      <div class="stat"><strong>${fmtNum(st.seats)}</strong><span>${st.seats === 1 ? 'Platz' : 'Plätze'} geteilt</span></div>
+    </div>`;
+  const top = Array.isArray(st.top_drivers) ? st.top_drivers : null;
+  const podium = top ? `<div class="stat-top">
+      <h3>${icon('trophy')}Fleißigste Elterntaxis</h3>
+      ${top.length ? `<ol class="top-drivers">${top.map((t, i) => `<li class="rank-${i + 1}"><span class="rank" aria-hidden="true">${i + 1}</span>
+        <span class="who">${esc(t.first_name)}</span><span class="cnt">${fmtNum(t.rides)} ${t.rides === 1 ? 'Fahrt' : 'Fahrten'}</span></li>`).join('')}</ol>`
+        : '<p class="small muted">Noch keine Fahrten mit Mitfahrern – wer macht den Anfang?</p>'}
+    </div>` : '';
+  return `<section class="card stats${top ? ' with-top' : ''}" aria-label="Statistik">${tiles}${podium}</section>`;
+}
+const loadStats = () => api('/stats').catch(() => null);
+
 // ---------- Fahrtenübersicht ----------
 function seatDots(free, total) {
   return `<span class="seat-dots" aria-hidden="true">${Array.from({ length: total }, (_, i) => `<i${i < total - free ? ' class="taken"' : ''}></i>`).join('')}</span>`;
@@ -279,11 +304,12 @@ async function viewRides() {
     $app.innerHTML = `${pageHead('Fahrten')}${pendingNotice()}<p><a href="#/route">Route & Haltestellen ansehen</a></p>`;
     return;
   }
-  const rides = await api('/rides');
+  const [rides, stats] = await Promise.all([api('/rides'), loadStats()]);
   const kids = state.children.filter((c) => c.status === 'active');
   $app.innerHTML = `
     ${pageHead('Freie Plätze', 'Nur Autos mit freien Plätzen – ist eins voll, verschwindet es aus der Liste.',
       state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : '')}
+    ${statsBlock(stats)}
     ${rides.length ? groupByDay(rides, (r) => rideCard(r, kids))
       : emptyState('car', 'Gerade keine freien Plätze', 'Sobald jemand eine Fahrt einstellt, erscheint sie hier.',
         state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Selbst eine Fahrt anbieten</a>` : '')}`;
