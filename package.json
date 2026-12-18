@@ -1,0 +1,21 @@
+{
+  "name": "elterntaxi-jachenau",
+  "version": "1.0.0",
+  "description": "Elterntaxi Jachenau – Mitfahrbörse für Eltern",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "create-admin": "node --disable-warning=ExperimentalWarning scripts/create-admin.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "seed-demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "express": "^5.3.0",
+    "leaflet": "^1.9.4"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "private": true
+}
