@@ -122,3 +122,32 @@ test('Gesamtablauf: Registrierung, Vier-Augen-Freigabe, Fahrt, Buchung, volles A
   const raw = await fetch(`${base}/api/logout`, { method: 'POST' });
   assert.equal(raw.status, 403);
 });
+
+test('Statistik: organisierte Fahrten zählen, Vornamen nur für angemeldete Nutzer', async () => {
+  const before = (await client()('GET', '/api/stats')).body;
+  const addUser = (name, email) => Number(db.prepare(`INSERT INTO users (name, email, phone, pw_hash, status) VALUES (?, ?, '0170 9', ?, 'active')`)
+    .run(name, email, hashPassword('geheim123')).lastInsertRowid);
+  const resi = addUser('Resi Stat', 'resi@stat.de');
+  const anna1 = addUser('Anna Berger', 'anna1@stat.de');
+  const anna2 = addUser('Anna Zach', 'anna2@stat.de');
+  const ride = (d, status = 'open') => Number(db.prepare(`INSERT INTO rides (driver_id, from_stop, to_stop, depart_at, seats, status)
+    VALUES (?, 'a', 'b', '2026-01-01T07:00:00.000Z', 3, ?)`).run(d, status).lastInsertRowid);
+  const book = (rid, by) => db.prepare('INSERT INTO bookings (ride_id, booked_by) VALUES (?, ?)').run(rid, by);
+  book(ride(resi), anna1); book(ride(resi), anna1); book(ride(resi), anna2);
+  book(ride(anna1), resi); book(ride(anna1), anna2);
+  book(ride(anna2), resi);
+  ride(anna2); // ohne Mitfahrer -> zählt nicht
+  book(ride(anna2, 'cancelled'), resi); // abgesagt -> zählt nicht
+
+  const anon = (await client()('GET', '/api/stats')).body;
+  assert.equal(anon.rides - before.rides, 3 + 2 + 1);
+  assert.equal(anon.seats - before.seats, 3 + 2 + 1);
+  assert.equal(anon.top_drivers, undefined, 'keine Namen für nicht angemeldete Besucher');
+
+  const c = client();
+  await c('POST', '/api/login', { email: 'resi@stat.de', password: 'geheim123' });
+  const st = (await c('GET', '/api/stats')).body;
+  assert.deepEqual(st.top_drivers, [
+    { first_name: 'Resi', rides: 3 }, { first_name: 'Anna B.', rides: 2 }, { first_name: 'Anna Z.', rides: 1 },
+  ]);
+});

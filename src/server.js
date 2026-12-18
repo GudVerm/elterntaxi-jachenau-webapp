@@ -194,6 +194,29 @@ app.get('/api/rides', requireActive, wrap((req) => {
     .map((r) => ({ ...r, own: r.driver_id === req.user.id, i_booked: mine.has(r.id) }));
 }));
 
+// Statistik für die Startseite. "Organisiert" = nicht abgesagt und mindestens ein Platz gebucht.
+// Zahlen sind öffentlich, Vornamen der fleißigsten Fahrer nur für freigegebene Nutzer.
+app.get('/api/stats', wrap((req) => {
+  const organized = `FROM rides r WHERE r.status = 'open' AND EXISTS (SELECT 1 FROM bookings b WHERE b.ride_id = r.id)`;
+  const rides = db.prepare(`SELECT COUNT(*) AS n ${organized}`).get().n;
+  const seats = db.prepare(`SELECT COUNT(*) AS n FROM bookings b JOIN rides r ON r.id = b.ride_id WHERE r.status = 'open'`).get().n;
+  const stats = { rides: Number(rides), seats: Number(seats) };
+  if (req.user && req.user.status === 'active') {
+    const top = db.prepare(`SELECT u.name, COUNT(*) AS rides ${organized.replace('FROM rides r', 'FROM rides r JOIN users u ON u.id = r.driver_id')}
+      AND u.status = 'active' GROUP BY u.id ORDER BY rides DESC, MIN(r.depart_at) LIMIT 3`).all();
+    const first = (n) => String(n).trim().split(/\s+/)[0];
+    const counts = {};
+    for (const t of top) counts[first(t.name)] = (counts[first(t.name)] || 0) + 1;
+    // Gleiche Vornamen unterscheidbar machen: "Anna B."
+    stats.top_drivers = top.map((t) => {
+      const parts = String(t.name).trim().split(/\s+/);
+      const label = counts[parts[0]] > 1 && parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : parts[0];
+      return { first_name: label, rides: Number(t.rides) };
+    });
+  }
+  return stats;
+}));
+
 app.post('/api/rides', requireActive, wrap((req) => {
   if (!req.user.is_driver) fail(403, 'Nur freigegebene Elterntaxis können Fahrten anbieten.');
   const from = str(req.body.from_stop, 50), to = str(req.body.to_stop, 50);
