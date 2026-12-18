@@ -20,56 +20,38 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
 
 ## Technik
 
-Node.js ≥ 22.13 (eingebautes SQLite, keine nativen Abhängigkeiten), Express, Vanilla-JS-Frontend, Leaflet.
-Daten liegen in einer SQLite-Datei (`data/elterntaxi.db`, per `DB_FILE` änderbar).
+- **Oberfläche:** statische Seite (Vanilla JS, Leaflet) in `public/`, veröffentlicht über **GitHub Pages**.
+- **Daten, Login, Logik:** **Supabase** (PostgreSQL + Supabase Auth).
+  - `supabase/migrations/` – Tabellen, Haltestellen und alle Regeln als Datenbankfunktionen
+    (Vier-Augen-Prinzip, Buchen ohne Überbuchung, Sichtbarkeit von Telefonnummern …).
+    Alle Tabellen sind per Row Level Security gesperrt; der Browser darf nur diese Funktionen aufrufen.
+  - `supabase/functions/admin-create-user/` – Edge Function, mit der ein Admin ein Konto samt Login anlegt.
+- `public/api.js` verbindet die Oberfläche mit Supabase, `public/config.js` enthält Projekt-URL und Publishable Key
+  (beide öffentlich).
 
-## Starten
+## Veröffentlichen
+
+Jeder Push auf `main` testet die Datenbanklogik und veröffentlicht die Seite automatisch
+(`.github/workflows/pages.yml`). Einmalig nötig: im Repo unter *Settings → Pages → Source* „GitHub Actions“ wählen.
+
+Supabase einmalig einrichten:
+
+1. Migration aus `supabase/migrations/` im SQL-Editor ausführen (oder `supabase db push`).
+2. Edge Function `admin-create-user` deployen (`supabase functions deploy admin-create-user --no-verify-jwt`).
+3. *Authentication → URL Configuration*: Site URL = Adresse der GitHub-Pages-Seite.
+4. Die ersten zwei Admins: normal registrieren, dann im SQL-Editor
+   `update profiles set role = 'admin', status = 'active' where email in ('admin1@…', 'admin2@…');`
+
+## Lokal ausprobieren
 
 ```bash
 npm install
-# Ersteinrichtung: zwei Admins anlegen (für das Vier-Augen-Prinzip nötig)
-npm run create-admin -- "Vorname Nachname" admin1@example.de "+49 170 1234567" "sicheresPasswort1"
-npm run create-admin -- "Vorname Nachname" admin2@example.de "+49 170 7654321" "sicheresPasswort2"
-# optional zum Testen: Demo-Nutzer, Admins, Kinder und Fahrten anlegen (Passwort überall: test1234)
-npm run seed-demo
-npm start            # http://localhost:3000
-npm test             # automatischer Gesamttest
+npm run build && npm start      # http://localhost:3000 (nutzt die Supabase-Verbindung aus public/config.js)
+TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm test   # testet die Datenbanklogik
 ```
-
-Mit Docker:
-
-```bash
-docker build -t elterntaxi .
-docker run -d -p 3000:3000 -v elterntaxi-data:/data --name elterntaxi elterntaxi
-docker exec elterntaxi npm run create-admin -- "Vorname Nachname" admin1@example.de "+49 170 1234567" "Passwort1"
-```
-
-### Umgebungsvariablen
-
-| Variable | Standard | Bedeutung |
-|---|---|---|
-| `PORT` | 3000 | HTTP-Port |
-| `DB_FILE` | `data/elterntaxi.db` | Pfad zur SQLite-Datenbank |
-| `SECURE_COOKIES` | – | auf `1` setzen, sobald die App hinter HTTPS läuft |
-| `MAX_DAYS_AHEAD` | 14 | wie weit im Voraus Fahrten eingestellt werden dürfen |
-
-## Demo-Daten
-
-`npm run seed-demo` legt Testkonten an (Passwort für alle: `test1234`, erneut ausführbar):
-
-| Konto | Rolle |
-|---|---|
-| anna@demo.de, bernd@demo.de, clara@demo.de | Admins |
-| max@demo.de, paula@demo.de, sepp@demo.de | Eltern/Elterntaxis, freigegeben |
-| lisa@demo.de | Elternteil ohne eigenes Auto, freigegeben |
-| franz@demo.de (0/2), vroni@demo.de (1/2) | warten auf Freigabe |
-
-Dazu 8 Kinder (2 davon warten auf Freigabe) und 5 Fahrten in den nächsten 2 Tagen, eine davon schon voll.
-Vor dem Live-Betrieb die Demo-Daten nicht einspielen bzw. die Datenbankdatei löschen.
 
 ## Vor dem Live-Betrieb
 
-- Hinter HTTPS betreiben (z. B. Reverse Proxy mit Let's Encrypt) und `SECURE_COOKIES=1` setzen.
 - Datenschutzerklärung und Impressum ergänzen (es werden Namen, E-Mail, Telefonnummern und Kinderdaten gespeichert).
-- Regelmäßige Sicherung der Datenbankdatei einrichten.
+- Supabase-Gratisprojekte pausieren nach 7 Tagen ohne Nutzung; dann im Dashboard wieder starten.
 - Für viel Verkehr eigene Kartenkacheln nutzen (die OSM-Kachelserver sind nur für geringe Last gedacht).

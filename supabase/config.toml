@@ -1,0 +1,3 @@
+# Nur die Teile, die von den Standardwerten abweichen (für `supabase` CLI).
+[functions.admin-create-user]
+verify_jwt = false

@@ -49,17 +49,7 @@ const ICONS = {
 const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const emptyState = (ic, title, text = '', action = '') => `<div class="empty">${icon(ic)}<strong>${title}</strong>${text ? `<p>${text}</p>` : ''}${action ? `<p>${action}</p>` : ''}</div>`;
 
-async function api(path, opts = {}) {
-  const res = await fetch(`/api${path}`, {
-    method: opts.method || 'GET',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'elterntaxi' },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-    credentials: 'same-origin',
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
-  return data;
-}
+// api() kommt aus api.js (Supabase)
 
 let toastTimer;
 function toast(msg) {
@@ -237,8 +227,13 @@ function viewRegister() {
     for (let i = 0; i < count; i++) {
       if (d[`child_name_${i}`]) children.push({ name: d[`child_name_${i}`], school_class: d[`child_class_${i}`], home_stop: d[`child_stop_${i}`] });
     }
-    await api('/register', { method: 'POST', body: { name: d.name, email: d.email, phone: d.phone, password: d.password,
+    const res = await api('/register', { method: 'POST', body: { name: d.name, email: d.email, phone: d.phone, password: d.password,
       is_driver: !!d.is_driver, privacy: !!d.privacy, children } });
+    if (res.confirm_email) {
+      $app.innerHTML = `${pageHead('Fast geschafft', '')}<div class="card"><p>Wir haben dir eine E-Mail an <strong>${esc(d.email)}</strong>
+        geschickt. Bitte klicke auf den Link darin. Danach prüfen zwei Admins deine Angaben.</p></div>`;
+      return;
+    }
     await refreshMe();
     toast('Registrierung gespeichert. Sie wird jetzt von zwei Admins geprüft.');
     location.hash = '#/profil';
@@ -516,7 +511,7 @@ async function viewAdmin() {
       ${u.role === 'admin' ? '<span class="badge">Admin</span>' : ''}${u.is_driver ? '<span class="badge">Elterntaxi</span>' : ''}</div>
       ${u.status === 'active' && u.id !== o.me ? disableBtn('user', u.id) : ''}</div>
     <div class="entity-meta">${esc(u.email)} · ${telLink(u.phone)}<br>
-      ${u.self_registered ? 'Selbst registriert' : `Angelegt von ${esc(u.created_by_name)}`} am ${esc(new Date(u.created_at + 'Z').toLocaleDateString('de-DE'))}</div>
+      ${u.self_registered ? 'Selbst registriert' : `Angelegt von ${esc(u.created_by_name)}`} am ${esc(new Date(u.created_at).toLocaleDateString('de-DE'))}</div>
     ${approvals(u.approvals)}${actions('user', u)}</div>`;
   const childCard = (c) => `<div class="card"><div class="row spread"><div class="entity-head"><strong>${esc(c.name)}</strong>${badge(c.status)}</div>
       ${c.status === 'active' ? disableBtn('child', c.id) : ''}</div>
@@ -579,7 +574,7 @@ async function viewAdmin() {
   });
   const nc = document.getElementById('newchild');
   if (nc) bindForm(nc, async (d) => {
-    await api('/admin/children', { method: 'POST', body: { ...d, parent_id: Number(d.parent_id) } });
+    await api('/admin/children', { method: 'POST', body: d });
     toast('Angelegt. Ein zweiter Admin muss noch freigeben.');
     viewAdmin();
   });
