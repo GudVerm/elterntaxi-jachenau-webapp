@@ -6,10 +6,48 @@ const state = { user: null, children: [], stops: [], stopById: {} };
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const stopName = (id) => (state.stopById[id] ? state.stopById[id].name : id || '–');
-const fmtTime = (iso) => new Date(iso).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const telLink = (p) => `<a href="tel:${esc(String(p).replace(/[^0-9+]/g, ''))}">${esc(p)}</a>`;
 const STATUS = { pending: 'wartet auf Freigabe', active: 'freigegeben', rejected: 'abgelehnt', disabled: 'deaktiviert', open: 'offen', cancelled: 'abgesagt' };
 const badge = (s) => `<span class="badge ${esc(s)}">${esc(STATUS[s] || s)}</span>`;
+const fmtClock = (iso) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+function fmtDay(iso) {
+  const d = new Date(iso);
+  const today = new Date(); const tomorrow = new Date(Date.now() + 864e5);
+  const date = d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+  const wd = d.toLocaleDateString('de-DE', { weekday: 'long' });
+  if (dayKey(d) === dayKey(today)) return { title: 'Heute', sub: `${wd}, ${date}` };
+  if (dayKey(d) === dayKey(tomorrow)) return { title: 'Morgen', sub: `${wd}, ${date}` };
+  return { title: wd, sub: date };
+}
+const shortDay = (iso) => new Date(iso).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+const initials = (n) => String(n || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+const avatar = (n) => `<span class="avatar" aria-hidden="true">${esc(initials(n))}</span>`;
+const telHref = (p) => `tel:${esc(String(p).replace(/[^0-9+]/g, ''))}`;
+
+// Symbole (Linien-Icons nach Lucide, ISC-Lizenz)
+const ICONS = {
+  car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+  plus: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8M12 8v8"/>',
+  calendar: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="m9 16 2 2 4-4"/>',
+  map: '<path d="M14.1 4.2a2 2 0 0 0-1.8 0L8.6 6.1a2 2 0 0 1-1.8 0L3.4 4.4A1 1 0 0 0 2 5.3v12.8a1 1 0 0 0 .6.9l4.2 2.1a2 2 0 0 0 1.8 0l3.7-1.9a2 2 0 0 1 1.8 0l4.2 2.1a1 1 0 0 0 1.4-.9V7.6a1 1 0 0 0-.6-.9z"/><path d="M15 5.8v15M9 3.2v15"/>',
+  user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.7 9a1 1 0 0 1-.7 0C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a1.2 1.2 0 0 1 1.5 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
+  login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5M15 12H3"/>',
+  userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
+  swap: '<path d="m7 15 5 5 5-5M7 9l5-5 5 5"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  steering: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/><path d="M14 12h8M2 12h8M12 14v8"/>',
+  note: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+  baby: '<path d="M9 12h.01M15 12h.01M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M19 6.3a9 9 0 0 1 1.8 3.9 2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/>',
+};
+const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
+const emptyState = (ic, title, text = '', action = '') => `<div class="empty">${icon(ic)}<strong>${title}</strong>${text ? `<p>${text}</p>` : ''}${action ? `<p>${action}</p>` : ''}</div>`;
 
 async function api(path, opts = {}) {
   const res = await fetch(`/api${path}`, {
@@ -64,15 +102,21 @@ async function refreshMe() {
 // ---------- Navigation ----------
 function renderNav() {
   const nav = document.getElementById('nav');
+  const tabbar = document.getElementById('tabbar');
   const u = state.user;
   const route = location.hash.split('?')[0] || '#/';
-  const links = !u
-    ? [['#/', 'Anmelden'], ['#/registrieren', 'Registrieren'], ['#/route', 'Route & Karte']]
-    : [['#/', 'Fahrten'], ...(u.status === 'active' && u.is_driver ? [['#/anbieten', 'Fahrt anbieten']] : []),
-      ['#/meine', 'Meine Fahrten'], ['#/route', 'Route & Karte'], ['#/profil', 'Profil & Kinder'],
-      ...(u.role === 'admin' && u.status === 'active' ? [['#/admin', 'Admin']] : [])];
-  nav.innerHTML = links.map(([h, t]) => `<a href="${h}"${h === route ? ' class="active"' : ''}>${t}</a>`).join('') +
-    (u ? '<button id="logout" type="button">Abmelden</button>' : '');
+  // [Ziel, langer Text, kurzer Text (Handy), Symbol, Hervorhebung]
+  const primary = !u
+    ? [['#/', 'Anmelden', 'Anmelden', 'login'], ['#/registrieren', 'Registrieren', 'Registrieren', 'userPlus'], ['#/route', 'Route & Karte', 'Karte', 'map']]
+    : [['#/', 'Fahrten', 'Fahrten', 'car'],
+      ...(u.status === 'active' && u.is_driver ? [['#/anbieten', 'Fahrt anbieten', 'Anbieten', 'plus', 'cta']] : []),
+      ['#/meine', 'Meine Fahrten', 'Meine', 'calendar'], ['#/route', 'Route & Karte', 'Karte', 'map'], ['#/profil', 'Profil & Kinder', 'Profil', 'user']];
+  nav.innerHTML = primary.map(([h, t, , ic]) => `<a class="primary${h === route ? ' active' : ''}" href="${h}"${h === route ? ' aria-current="page"' : ''}>${icon(ic)}${t}</a>`).join('') +
+    (u && u.role === 'admin' && u.status === 'active'
+      ? `<a class="extra${route === '#/admin' ? ' active' : ''}" href="#/admin" title="Admin-Bereich" aria-label="Admin-Bereich">${icon('shield')}<span class="label">Admin</span></a>` : '') +
+    (u ? `<button class="extra" id="logout" type="button" title="Abmelden" aria-label="Abmelden">${icon('logout')}<span class="label">Abmelden</span></button>` : '');
+  tabbar.innerHTML = primary.map(([h, , s, ic, cls]) => `<a href="${h}" class="${[h === route ? 'active' : '', cls || ''].join(' ').trim()}"${h === route ? ' aria-current="page"' : ''}>${icon(ic)}<span>${s}</span></a>`).join('');
+  document.body.classList.toggle('has-tabbar', primary.length > 0);
   const lo = document.getElementById('logout');
   if (lo) lo.addEventListener('click', async () => { await api('/logout', { method: 'POST' }); state.user = null; location.hash = '#/'; render(); });
 }
@@ -101,30 +145,43 @@ window.addEventListener('hashchange', render);
 
 function pendingNotice() {
   if (state.user && state.user.status === 'pending') {
-    return `<div class="notice"><strong>Dein Konto wartet auf Freigabe.</strong> Nach dem Vier-Augen-Prinzip müssen zwei Admins
-      deine Angaben prüfen und bestätigen. Danach kannst du Fahrten anbieten und dich einbuchen.</div>`;
+    return `<div class="notice" role="status">${icon('info')}<div><strong>Dein Konto wartet auf Freigabe.</strong>
+      <p>Nach dem Vier-Augen-Prinzip prüfen zwei Admins deine Angaben. Danach kannst du Fahrten anbieten und dich einbuchen.</p></div></div>`;
   }
   return '';
 }
 
+const pageHead = (title, sub = '', action = '') => `<div class="page-head"><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${action}</div>`;
+
 // ---------- Anmelden / Registrieren ----------
+const MOUNTAINS = `<svg class="mountains" viewBox="0 0 1200 90" preserveAspectRatio="none" aria-hidden="true">
+  <path d="M0 90V58l120-34 90 28 130-46 110 40 80-18 140 44 120-52 110 36 100-22 120 40 80-14v50z" fill="#4f9874"/>
+  <path d="M0 90V70l160-26 120 22 150-40 140 36 110-16 150 30 140-38 120 30 110-12v34z" fill="#f5f6f2"/></svg>`;
+
 function viewLogin() {
   $app.innerHTML = `
-    <h1>Willkommen beim Elterntaxi Jachenau</h1>
-    <p class="muted">Eltern aus der Jachenau bieten kurzfristig freie Plätze im Auto an – andere Eltern buchen ihre Kinder einfach ein.</p>
-    <div class="grid two">
+    <section class="hero">
+      <div class="sun" aria-hidden="true"></div>
+      <h1>Gemeinsam zur Schule – <em>einfach mitfahren.</em></h1>
+      <p>Eltern aus der Jachenau bieten kurzfristig freie Plätze im Auto an. Andere Eltern buchen ihre Kinder mit einem Tipp ein.</p>
+      ${MOUNTAINS}
+    </section>
+    <div class="grid login-grid">
       <form class="card" id="login">
         <h2>Anmelden</h2>
-        <label>E-Mail<input name="email" type="email" autocomplete="username" required></label>
+        <label>E-Mail<input name="email" type="email" autocomplete="username" inputmode="email" required></label>
         <label>Passwort<input name="password" type="password" autocomplete="current-password" required></label>
-        <p class="error"></p>
-        <button class="btn" type="submit">Anmelden</button>
+        <p class="error" role="alert"></p>
+        <div class="form-actions"><button class="btn block" type="submit">Anmelden</button></div>
       </form>
       <div class="card">
-        <h2>Neu hier?</h2>
-        <p>Registriere dich einmalig mit deinem echten Namen, deiner E-Mail-Adresse und Telefonnummer.
-          Zwei Admins prüfen deine Angaben, bevor du loslegen kannst.</p>
-        <a class="btn secondary" href="#/registrieren">Jetzt registrieren</a>
+        <h2>So funktioniert’s</h2>
+        <ol class="steps">
+          <li><strong>Einmal registrieren</strong><span>Mit echtem Namen, E-Mail und Telefonnummer. Zwei Admins prüfen die Angaben.</span></li>
+          <li><strong>Fahrt einstellen</strong><span>Wer fährt, trägt Strecke, Uhrzeit und freie Plätze ein.</span></li>
+          <li><strong>Platz buchen</strong><span>Ist das Auto voll, verschwindet es automatisch aus der Übersicht.</span></li>
+        </ol>
+        <a class="btn secondary block" href="#/registrieren">${icon('userPlus')}Jetzt registrieren</a>
       </div>
     </div>`;
   bindForm(document.getElementById('login'), async (d) => {
@@ -135,37 +192,45 @@ function viewLogin() {
 }
 
 function childInputs(i) {
-  return `<div class="card"><div class="grid two">
-    <label>Name des Kindes<input name="child_name_${i}" placeholder="Vorname Nachname"></label>
-    <label>Klasse / Schule (optional)<input name="child_class_${i}" placeholder="z. B. 3b GS Lenggries"></label>
+  return `<fieldset class="card"><legend class="sr-only">Kind ${i + 1}</legend><div class="grid two">
+    <label>Name des Kindes<input name="child_name_${i}" placeholder="Vorname Nachname" autocomplete="off"></label>
+    <label>Klasse / Schule <span class="hint">optional</span><input name="child_class_${i}" placeholder="z. B. 3b GS Lenggries"></label>
   </div>
-  <label>Einstiegshaltestelle (optional)<select name="child_stop_${i}">${stopOptions('')}</select></label></div>`;
+  <label>Einstiegshaltestelle <span class="hint">optional</span><select name="child_stop_${i}">${stopOptions('')}</select></label></fieldset>`;
 }
 
 function viewRegister() {
   let count = 1;
   $app.innerHTML = `
-    <h1>Registrieren</h1>
-    <form class="card" id="reg">
-      <p class="muted small">Bitte nur echte Angaben – sie werden von zwei Admins geprüft (Vier-Augen-Prinzip).</p>
-      <div class="grid two">
-        <label>Vor- und Nachname<input name="name" autocomplete="name" required></label>
-        <label>Telefonnummer<input name="phone" type="tel" autocomplete="tel" placeholder="+49 …" required></label>
-        <label>E-Mail<input name="email" type="email" autocomplete="email" required></label>
-        <label>Passwort (mind. 8 Zeichen)<input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+    ${pageHead('Registrieren', 'Einmalig – danach prüfen zwei Admins deine Angaben (Vier-Augen-Prinzip).')}
+    <form id="reg">
+      <div class="card">
+        <h2>Über dich</h2>
+        <div class="grid two">
+          <label>Vor- und Nachname<input name="name" autocomplete="name" required></label>
+          <label>Telefonnummer<input name="phone" type="tel" autocomplete="tel" placeholder="+49 …" required></label>
+          <label>E-Mail<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
+          <label>Passwort <span class="hint">mindestens 8 Zeichen</span><input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+        </div>
+        <label class="check"><input type="checkbox" name="is_driver" checked> <span>Ich möchte auch selbst als Elterntaxi Fahrten anbieten.</span></label>
       </div>
-      <label class="check"><input type="checkbox" name="is_driver" checked> Ich möchte auch selbst als Elterntaxi Fahrten anbieten.</label>
-      <h2>Meine Kinder</h2>
-      <div class="children-inputs" id="kids">${childInputs(0)}</div>
-      <button class="btn secondary small" type="button" id="addkid">+ weiteres Kind</button>
-      <label class="check" style="margin-top:1rem"><input type="checkbox" name="privacy" required>
-        Ich bin einverstanden, dass Name, E-Mail und Telefonnummer gespeichert und freigegebenen Eltern
-        bei gemeinsamen Fahrten angezeigt werden.</label>
-      <p class="error"></p>
-      <button class="btn" type="submit">Registrieren</button>
+      <div class="card">
+        <h2>Meine Kinder</h2>
+        <div class="children-inputs" id="kids">${childInputs(0)}</div>
+        <button class="btn ghost small" type="button" id="addkid">${icon('plus')}Weiteres Kind</button>
+      </div>
+      <div class="card">
+        <label class="check" style="margin-top:0"><input type="checkbox" name="privacy" required>
+          <span>Ich bin einverstanden, dass Name, E-Mail und Telefonnummer gespeichert und freigegebenen Eltern
+          bei gemeinsamen Fahrten angezeigt werden.</span></label>
+        <p class="error" role="alert"></p>
+        <div class="form-actions"><button class="btn" type="submit">Registrieren</button>
+          <a class="btn ghost" href="#/">Ich habe schon ein Konto</a></div>
+      </div>
     </form>`;
   document.getElementById('addkid').addEventListener('click', () => {
     document.getElementById('kids').insertAdjacentHTML('beforeend', childInputs(count++));
+    document.querySelector(`[name=child_name_${count - 1}]`).focus();
   });
   bindForm(document.getElementById('reg'), async (d) => {
     const children = [];
@@ -181,45 +246,78 @@ function viewRegister() {
 }
 
 // ---------- Fahrtenübersicht ----------
+function seatDots(free, total) {
+  return `<span class="seat-dots" aria-hidden="true">${Array.from({ length: total }, (_, i) => `<i${i < total - free ? ' class="taken"' : ''}></i>`).join('')}</span>`;
+}
+
+function rideBody(r, seatsHtml, extraMeta = '') {
+  return `<div class="ride-body">
+    <div class="ride-clock"><time datetime="${esc(r.depart_at)}">${esc(fmtClock(r.depart_at))}</time></div>
+    <div>
+      <ol class="leg" aria-label="Strecke"><li>${esc(stopName(r.from_stop))}</li><li>${esc(stopName(r.to_stop))}</li></ol>
+      <div class="ride-meta">
+        ${r.driver_name ? `<span>${icon('steering')}${esc(r.driver_name)}</span>` : ''}
+        ${r.note ? `<span>${icon('note')}${esc(r.note)}</span>` : ''}${extraMeta}
+      </div>
+    </div>
+    ${seatsHtml}
+  </div>`;
+}
+
+function groupByDay(list, fn) {
+  let last = '';
+  return list.map((r) => {
+    const d = fmtDay(r.depart_at);
+    const head = d.title + d.sub !== last ? `<h2 class="day">${esc(d.title)} <span>${esc(d.sub)}</span></h2>` : '';
+    last = d.title + d.sub;
+    return head + fn(r);
+  }).join('');
+}
+
 async function viewRides() {
   if (state.user.status !== 'active') {
-    $app.innerHTML = `<h1>Fahrten</h1>${pendingNotice()}<p><a href="#/route">Route & Haltestellen ansehen</a></p>`;
+    $app.innerHTML = `${pageHead('Fahrten')}${pendingNotice()}<p><a href="#/route">Route & Haltestellen ansehen</a></p>`;
     return;
   }
   const rides = await api('/rides');
   const kids = state.children.filter((c) => c.status === 'active');
   $app.innerHTML = `
-    <div class="row spread"><h1>Freie Plätze</h1>
-      ${state.user.is_driver ? '<a class="btn" href="#/anbieten">+ Fahrt anbieten</a>' : ''}</div>
-    <p class="muted small">Angezeigt werden nur Fahrten mit freien Plätzen. Ist ein Auto voll, verschwindet es aus der Übersicht.</p>
-    ${rides.length ? '' : '<div class="card muted">Gerade sind keine Fahrten mit freien Plätzen eingestellt.</div>'}
-    <div id="rides">${rides.map((r) => rideCard(r, kids)).join('')}</div>`;
-  $app.querySelectorAll('form.book').forEach((f) => bindForm(f, async (d, form) => {
-    const child_ids = Object.keys(d).filter((k) => k.startsWith('c_')).map((k) => Number(k.slice(2)));
-    const res = await api(`/rides/${form.dataset.id}/book`, { method: 'POST', body: { child_ids, self: !!d.self } });
-    toast(res.free_after > 0 ? `Eingebucht! Noch ${res.free_after} Platz/Plätze frei.` : 'Eingebucht! Das Auto ist jetzt voll.');
-    viewRides();
-  }));
+    ${pageHead('Freie Plätze', 'Nur Autos mit freien Plätzen – ist eins voll, verschwindet es aus der Liste.',
+      state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : '')}
+    ${rides.length ? groupByDay(rides, (r) => rideCard(r, kids))
+      : emptyState('car', 'Gerade keine freien Plätze', 'Sobald jemand eine Fahrt einstellt, erscheint sie hier.',
+        state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Selbst eine Fahrt anbieten</a>` : '')}`;
+  $app.querySelectorAll('form.book').forEach((f) => {
+    const btn = f.querySelector('button[type=submit]');
+    const update = () => {
+      const n = f.querySelectorAll('input[type=checkbox]:checked').length;
+      btn.disabled = n === 0;
+      btn.textContent = n > 1 ? `${n} Plätze buchen` : 'Platz buchen';
+    };
+    f.addEventListener('change', update); update();
+    bindForm(f, async (d, form) => {
+      const child_ids = Object.keys(d).filter((k) => k.startsWith('c_')).map((k) => Number(k.slice(2)));
+      const res = await api(`/rides/${form.dataset.id}/book`, { method: 'POST', body: { child_ids, self: !!d.self } });
+      toast(res.free_after > 0 ? `Eingebucht! Noch ${res.free_after} ${res.free_after === 1 ? 'Platz' : 'Plätze'} frei.` : 'Eingebucht! Das Auto ist jetzt voll.');
+      viewRides();
+    });
+  });
 }
 
 function rideCard(r, kids) {
-  const own = r.own
-    ? '<p class="muted small">Das ist deine Fahrt – Mitfahrer siehst du unter „Meine Fahrten“.</p>'
+  const seats = `<div class="seats">${seatDots(r.free, r.seats)}<strong>${r.free} ${r.free === 1 ? 'Platz' : 'Plätze'} frei</strong><small>von ${r.seats}</small></div>`;
+  const foot = r.own
+    ? '<p class="small muted"><span class="badge own">Deine Fahrt</span> Mitfahrer siehst du unter „Meine Fahrten“.</p>'
     : `<form class="book" data-id="${r.id}">
-        <div class="row">${kids.map((c) => `<label class="check"><input type="checkbox" name="c_${c.id}"> ${esc(c.name)}</label>`).join('')}
-          <label class="check"><input type="checkbox" name="self"> ich selbst</label></div>
-        ${kids.length ? '' : '<p class="muted small">Noch kein freigegebenes Kind – unter „Profil & Kinder“ anlegen.</p>'}
-        <p class="error"></p>
-        <button class="btn small" type="submit">Einbuchen</button>
-        ${r.i_booked ? '<span class="muted small">Du hast hier schon Plätze gebucht.</span>' : ''}
+        <fieldset><legend class="small muted">Wer fährt mit?</legend>
+          <div class="chips">${kids.map((c) => `<label class="chip"><input type="checkbox" name="c_${c.id}"><span>${esc(c.name)}</span></label>`).join('')}
+            <label class="chip"><input type="checkbox" name="self"><span>ich selbst</span></label></div></fieldset>
+        ${kids.length ? '' : '<p class="small muted">Noch kein freigegebenes Kind – unter <a href="#/profil">Profil</a> anlegen.</p>'}
+        <p class="error" role="alert"></p>
+        <div class="actions"><button class="btn" type="submit">Platz buchen</button>
+          ${r.i_booked ? '<span class="badge active">Du hast hier schon gebucht</span>' : ''}</div>
       </form>`;
-  return `<div class="card">
-    <div class="ride-head">
-      <div><div class="ride-route">${esc(stopName(r.from_stop))} → ${esc(stopName(r.to_stop))}</div>
-        <div class="ride-time">🕒 ${esc(fmtTime(r.depart_at))}</div>
-        <div class="muted small">Fahrer/in: ${esc(r.driver_name)}${r.note ? ` · ${esc(r.note)}` : ''}</div></div>
-      <div><span class="seats">${r.free} von ${r.seats} frei</span></div>
-    </div>${own}</div>`;
+  return `<article class="card ride">${rideBody(r, seats)}<div class="ride-foot">${foot}</div></article>`;
 }
 
 // ---------- Fahrt anbieten ----------
@@ -230,28 +328,40 @@ function localInputValue(d) {
 
 function viewOffer() {
   if (state.user.status !== 'active' || !state.user.is_driver) {
-    $app.innerHTML = `<h1>Fahrt anbieten</h1>${pendingNotice() || '<div class="card">Dein Konto ist nicht als Elterntaxi freigegeben.</div>'}`;
+    $app.innerHTML = `${pageHead('Fahrt anbieten')}${pendingNotice() || '<div class="card">Dein Konto ist nicht als Elterntaxi freigegeben.</div>'}`;
     return;
   }
   const soon = new Date(Date.now() + 30 * 60e3);
   $app.innerHTML = `
-    <h1>Fahrt anbieten</h1>
-    <form class="card" id="offer">
-      <div class="grid two">
-        <label>Von<select name="from_stop" required>${stopOptions('jachenau-post')}</select></label>
-        <label>Nach<select name="to_stop" required>${stopOptions('lenggries-schule')}</select></label>
-        <label>Abfahrt<input type="datetime-local" name="depart_at" value="${localInputValue(soon)}" required></label>
-        <label>Freie Plätze<input type="number" name="seats" min="1" max="8" value="3" required></label>
+    ${pageHead('Fahrt anbieten', 'In einer Minute eingestellt – andere Eltern sehen sie sofort.')}
+    <form class="card" id="offer" style="max-width:640px">
+      <h2>Strecke</h2>
+      <div class="route-pick">
+        <div class="fields">
+          <label>Von<select name="from_stop" required>${stopOptions('jachenau-post')}</select></label>
+          <label>Nach<select name="to_stop" required>${stopOptions('lenggries-schule')}</select></label>
+        </div>
+        <button class="icon-btn" type="button" id="swap" title="Richtung tauschen" aria-label="Richtung tauschen">${icon('swap')}</button>
       </div>
-      <label>Hinweis (optional)<input name="note" maxlength="300" placeholder="z. B. Kindersitz vorhanden, Treffpunkt am Wartehäuschen"></label>
-      <button class="btn secondary small" type="button" id="swap">⇄ Richtung tauschen</button>
-      <p class="error"></p>
-      <button class="btn" type="submit">Fahrt einstellen</button>
+      <h2>Wann & wie viele?</h2>
+      <div class="grid two">
+        <label>Abfahrt<input type="datetime-local" name="depart_at" value="${localInputValue(soon)}" required></label>
+        <label>Freie Plätze
+          <div class="stepper"><button class="icon-btn" type="button" data-step="-1" aria-label="Ein Platz weniger">−</button>
+            <input type="number" name="seats" min="1" max="8" value="3" inputmode="numeric" required>
+            <button class="icon-btn" type="button" data-step="1" aria-label="Ein Platz mehr">+</button></div></label>
+      </div>
+      <label>Hinweis <span class="hint">optional</span><input name="note" maxlength="300" placeholder="z. B. Kindersitz vorhanden, Treffpunkt am Wartehäuschen"></label>
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn" type="submit">Fahrt einstellen</button></div>
     </form>`;
   const f = document.getElementById('offer');
   document.getElementById('swap').addEventListener('click', () => {
     const a = f.from_stop.value; f.from_stop.value = f.to_stop.value; f.to_stop.value = a;
   });
+  f.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
+    f.seats.value = Math.min(8, Math.max(1, Number(f.seats.value || 0) + Number(b.dataset.step)));
+  }));
   bindForm(f, async (d) => {
     await api('/rides', { method: 'POST', body: { ...d, seats: Number(d.seats), depart_at: new Date(d.depart_at).toISOString() } });
     toast('Fahrt eingestellt.');
@@ -261,28 +371,32 @@ function viewOffer() {
 
 // ---------- Meine Fahrten ----------
 async function viewMine() {
-  if (state.user.status !== 'active') { $app.innerHTML = `<h1>Meine Fahrten</h1>${pendingNotice()}`; return; }
+  if (state.user.status !== 'active') { $app.innerHTML = `${pageHead('Meine Fahrten')}${pendingNotice()}`; return; }
   const my = await api('/my');
+  const dayMeta = (iso) => `<span>${icon('calendar')}${esc(shortDay(iso))}</span>`;
   $app.innerHTML = `
-    <h1>Meine Fahrten</h1>
-    <h2>Ich fahre</h2>
-    ${my.driving.length ? my.driving.map((r) => `<div class="card">
-      <div class="ride-head"><div><div class="ride-route">${esc(stopName(r.from_stop))} → ${esc(stopName(r.to_stop))}</div>
-        <div>🕒 ${esc(fmtTime(r.depart_at))} ${r.status === 'cancelled' ? badge('cancelled') : ''}</div></div>
-        <div><span class="seats">${r.booked}/${r.seats} belegt</span></div></div>
-      ${r.passengers.length ? `<table><tr><th>Mitfahrer</th><th>Elternteil</th><th>Telefon</th><th></th></tr>
-        ${r.passengers.map((p) => `<tr><td>${esc(p.child_name || p.parent_name)}</td><td>${esc(p.parent_name)}</td><td>${telLink(p.parent_phone)}</td>
-          <td>${r.status === 'open' ? `<button class="btn danger small" data-unbook="${p.id}">entfernen</button>` : ''}</td></tr>`).join('')}</table>`
-        : '<p class="muted small">Noch niemand eingebucht.</p>'}
-      ${r.status === 'open' ? `<p><button class="btn danger small" data-cancel="${r.id}">Fahrt absagen</button></p>` : ''}
-    </div>`).join('') : '<p class="muted">Keine anstehenden Fahrten.</p>'}
-    <h2>Ich bin eingebucht</h2>
-    ${my.booked.length ? my.booked.map((b) => `<div class="card">
-      <div class="ride-route">${esc(stopName(b.from_stop))} → ${esc(stopName(b.to_stop))} ${b.status === 'cancelled' ? badge('cancelled') : ''}</div>
-      <div>🕒 ${esc(fmtTime(b.depart_at))} · Mitfahrer: <strong>${esc(b.child_name || 'ich selbst')}</strong></div>
-      <div class="small">Fahrer/in: ${esc(b.driver_name)}, ${telLink(b.driver_phone)}${b.note ? ` · ${esc(b.note)}` : ''}</div>
-      ${b.status === 'open' ? `<p><button class="btn danger small" data-unbook="${b.booking_id}">Buchung stornieren</button></p>` : ''}
-    </div>`).join('') : '<p class="muted">Keine Buchungen.</p>'}`;
+    ${pageHead('Meine Fahrten')}
+    <h2 class="section-label">${icon('steering')}Ich fahre</h2>
+    ${my.driving.length ? my.driving.map((r) => `<article class="card ride">
+      ${rideBody({ ...r, driver_name: '' }, `<div class="seats">${seatDots(r.seats - r.booked, r.seats)}<strong>${r.seats - r.booked} frei</strong><small>${r.booked} von ${r.seats} belegt</small></div>`,
+        dayMeta(r.depart_at) + (r.status === 'cancelled' ? badge('cancelled') : ''))}
+      <div class="ride-foot">
+        ${r.passengers.length ? `<ul class="people">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
+          <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span></div>
+          <div class="acts"><a class="icon-btn" href="${telHref(p.parent_phone)}" aria-label="${esc(p.parent_name)} anrufen">${icon('phone')}</a>
+          ${r.status === 'open' ? `<button class="icon-btn danger" data-unbook="${p.id}" aria-label="${esc(p.child_name || p.parent_name)} entfernen" title="Entfernen">${icon('x')}</button>` : ''}</div></li>`).join('')}</ul>`
+          : '<p class="small muted">Noch niemand eingebucht.</p>'}
+        ${r.status === 'open' ? `<div class="form-actions"><button class="btn danger small" data-cancel="${r.id}">${icon('ban')}Fahrt absagen</button></div>` : ''}
+      </div></article>`).join('')
+      : emptyState('steering', 'Keine anstehenden Fahrten', '', state.user.is_driver ? `<a class="btn secondary" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : '')}
+    <h2 class="section-label">${icon('calendar')}Ich bin eingebucht</h2>
+    ${my.booked.length ? my.booked.map((b) => `<article class="card ride">
+      ${rideBody(b, '', dayMeta(b.depart_at) + (b.status === 'cancelled' ? badge('cancelled') : ''))}
+      <div class="ride-foot"><ul class="people"><li>${avatar(b.child_name || state.user.name)}
+        <div class="who"><strong>${esc(b.child_name || 'ich selbst')}</strong><span>Fahrer/in: ${esc(b.driver_name)} · <span class="nowrap">${esc(b.driver_phone)}</span></span></div>
+        <div class="acts"><a class="icon-btn" href="${telHref(b.driver_phone)}" aria-label="${esc(b.driver_name)} anrufen">${icon('phone')}</a>
+        ${b.status === 'open' ? `<button class="icon-btn danger" data-unbook="${b.booking_id}" aria-label="Buchung stornieren" title="Buchung stornieren">${icon('x')}</button>` : ''}</div></li></ul></div>
+    </article>`).join('') : emptyState('calendar', 'Keine Buchungen', 'Freie Plätze findest du unter „Fahrten“.', `<a class="btn secondary" href="#/">${icon('car')}Fahrten ansehen</a>`)}`;
   $app.querySelectorAll('[data-unbook]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Buchung wirklich stornieren?')) return;
     try { await api(`/bookings/${b.dataset.unbook}`, { method: 'DELETE' }); toast('Buchung storniert.'); viewMine(); } catch (e) { toast(e.message); }
@@ -297,11 +411,12 @@ async function viewMine() {
 let map;
 function viewRoute() {
   $app.innerHTML = `
-    <h1>Route & Haltestellen</h1>
-    <p class="muted">Buslinie 395 Lenggries – Jachenau – Niedernach/Einsiedl. Grün markiert: Haltestellen im Gemeindegebiet Jachenau.</p>
-    <div id="map"></div>
-    <h2>Alle Haltestellen (${state.stops.length})</h2>
-    <ol class="stops">${state.stops.map((s) => `<li><a href="#" data-stop="${esc(s.id)}">${esc(s.name)}</a>${s.jachenau ? ' <span class="badge active">Jachenau</span>' : ''}</li>`).join('')}</ol>
+    ${pageHead('Route & Haltestellen', 'Buslinie 395 Lenggries – Jachenau – Niedernach/Einsiedl')}
+    <div id="map" role="region" aria-label="Karte der Haltestellen"></div>
+    <div class="legend"><span><i style="background:#1b5a40"></i>Gemeinde Jachenau</span><span><i style="background:#8a968f"></i>übrige Haltestellen</span></div>
+    <h2>Alle Haltestellen <span class="muted">(${state.stops.length})</span></h2>
+    <div class="card"><ol class="line-list">${state.stops.map((s, i) => `<li class="${s.jachenau ? 'j' : ''}"><a href="#" data-stop="${esc(s.id)}">
+      <span><span class="num">${i + 1}</span>${esc(s.name)}</span>${s.jachenau ? '<span class="badge active">Jachenau</span>' : ''}</a></li>`).join('')}</ol></div>
     <p class="muted small">Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-Mitwirkende.
       Haltestellenreihenfolge nach MVV-Fahrplan Linie 395.</p>`;
   if (map) { map.remove(); map = null; }
@@ -311,19 +426,20 @@ function viewRoute() {
     maxZoom: 19, attribution: '© OpenStreetMap-Mitwirkende', referrerPolicy: 'strict-origin-when-cross-origin',
   }).addTo(map);
   const pts = state.stops.map((s) => [s.lat, s.lon]);
-  L.polyline(pts, { color: '#1f6f4a', weight: 4, opacity: .7 }).addTo(map);
+  L.polyline(pts, { color: '#ffffff', weight: 9, opacity: .9 }).addTo(map);
+  L.polyline(pts, { color: '#1b5a40', weight: 5, opacity: .9 }).addTo(map);
   const markers = {};
   state.stops.forEach((s) => {
-    markers[s.id] = L.circleMarker([s.lat, s.lon], { radius: 7, color: '#fff', weight: 2, fillOpacity: 1,
-      fillColor: s.jachenau ? '#1f6f4a' : '#5d6b64' }).addTo(map).bindPopup(`<strong>${esc(s.name)}</strong>`);
+    markers[s.id] = L.circleMarker([s.lat, s.lon], { radius: s.jachenau ? 7 : 6, color: '#fff', weight: 2.5, fillOpacity: 1,
+      fillColor: s.jachenau ? '#1b5a40' : '#8a968f' }).addTo(map).bindPopup(`<strong>${esc(s.name)}</strong>${s.jachenau ? '<br>Gemeinde Jachenau' : ''}`);
   });
-  map.fitBounds(L.latLngBounds(pts), { padding: [20, 20] });
+  map.fitBounds(L.latLngBounds(pts), { padding: [24, 24] });
   $app.querySelectorAll('[data-stop]').forEach((a) => a.addEventListener('click', (e) => {
     e.preventDefault();
     const s = state.stopById[a.dataset.stop];
     map.setView([s.lat, s.lon], 15);
     markers[s.id].openPopup();
-    document.getElementById('map').scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }));
 }
 
@@ -331,36 +447,37 @@ function viewRoute() {
 function viewProfile() {
   const u = state.user;
   $app.innerHTML = `
-    <h1>Profil & Kinder</h1>${pendingNotice()}
-    <div class="card">
-      <div><strong>${esc(u.name)}</strong> ${badge(u.status)} ${u.role === 'admin' ? '<span class="badge">Admin</span>' : ''}
+    ${pageHead('Profil & Kinder')}${pendingNotice()}
+    <div class="card profile-head">${avatar(u.name)}
+      <div><div class="entity-head"><strong>${esc(u.name)}</strong>${badge(u.status)}${u.role === 'admin' ? '<span class="badge">Admin</span>' : ''}
         ${u.is_driver ? '<span class="badge">Elterntaxi</span>' : ''}</div>
-      <div class="small">${esc(u.email)} · ${esc(u.phone)}</div>
+      <div class="contact">${esc(u.email)} · ${esc(u.phone)}</div></div>
     </div>
-    <h2>Meine Kinder</h2>
-    ${state.children.length ? `<div class="card"><table><tr><th>Name</th><th>Klasse</th><th>Haltestelle</th><th>Status</th></tr>
-      ${state.children.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.school_class || '–')}</td><td>${esc(stopName(c.home_stop))}</td><td>${badge(c.status)}</td></tr>`).join('')}
-      </table></div>` : '<p class="muted">Noch keine Kinder hinterlegt.</p>'}
-    <form class="card" id="kid">
-      <h2 style="margin-top:0">Kind hinzufügen</h2>
-      <p class="muted small">Neue Kinder werden von zwei Admins geprüft, bevor sie eingebucht werden können.</p>
-      <div class="grid two">
+    <h2 class="section-label">${icon('baby')}Meine Kinder</h2>
+    ${state.children.length ? `<div class="card"><ul class="people">
+      ${state.children.map((c) => `<li>${avatar(c.name)}<div class="who"><strong>${esc(c.name)}</strong>
+        <span>${[c.school_class, c.home_stop ? `Einstieg: ${stopName(c.home_stop)}` : ''].filter(Boolean).map(esc).join(' · ') || 'keine weiteren Angaben'}</span></div>${badge(c.status)}</li>`).join('')}
+      </ul></div>` : emptyState('baby', 'Noch keine Kinder hinterlegt', 'Füge unten dein erstes Kind hinzu.')}
+    <div class="grid two" style="margin-top:1.5rem">
+      <form class="card" id="kid">
+        <h2>Kind hinzufügen</h2>
+        <p class="muted small">Neue Kinder werden von zwei Admins geprüft, bevor sie eingebucht werden können.</p>
         <label>Name<input name="name" required></label>
-        <label>Klasse / Schule (optional)<input name="school_class"></label>
-      </div>
-      <label>Einstiegshaltestelle (optional)<select name="home_stop">${stopOptions('')}</select></label>
-      <p class="error"></p>
-      <button class="btn" type="submit">Kind hinzufügen</button>
-    </form>
-    <form class="card" id="pw">
-      <h2 style="margin-top:0">Passwort ändern</h2>
-      <div class="grid two">
+        <label>Klasse / Schule <span class="hint">optional</span><input name="school_class"></label>
+        <label>Einstiegshaltestelle <span class="hint">optional</span><select name="home_stop">${stopOptions('')}</select></label>
+        <p class="error" role="alert"></p>
+        <div class="form-actions"><button class="btn" type="submit">${icon('plus')}Kind hinzufügen</button></div>
+      </form>
+      <form class="card" id="pw">
+        <h2>Passwort ändern</h2>
         <label>Bisheriges Passwort<input type="password" name="old_password" autocomplete="current-password" required></label>
-        <label>Neues Passwort<input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
-      </div>
-      <p class="error"></p>
-      <button class="btn secondary" type="submit">Passwort ändern</button>
-    </form>`;
+        <label>Neues Passwort <span class="hint">mindestens 8 Zeichen</span><input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
+        <p class="error" role="alert"></p>
+        <div class="form-actions"><button class="btn secondary" type="submit">${icon('key')}Passwort ändern</button></div>
+      </form>
+    </div>
+    <div class="form-actions" style="margin-top:1rem"><button class="btn ghost" type="button" id="logout2">${icon('logout')}Abmelden</button></div>`;
+  document.getElementById('logout2').addEventListener('click', () => document.getElementById('logout').click());
   bindForm(document.getElementById('kid'), async (d) => {
     await api('/children', { method: 'POST', body: d });
     await refreshMe();
@@ -383,40 +500,47 @@ async function viewAdmin() {
   const pendC = o.children.filter((c) => c.status === 'pending');
   const parents = o.users.filter((u) => u.status !== 'rejected' && u.status !== 'disabled');
 
-  const approvals = (list) => `<div class="approval-list">Freigaben ${list.filter((a) => a.decision === 'approve').length}/${o.required}:
-    ${list.length ? list.map((a) => `${a.decision === 'approve' ? '✔' : '✖'} ${esc(a.admin_name)}${a.comment ? ` („${esc(a.comment)}“)` : ''}`).join(', ') : 'noch keine'}</div>`;
+  const approvals = (list) => {
+    const ok = list.filter((a) => a.decision === 'approve').length;
+    const no = list.some((a) => a.decision !== 'approve');
+    const pips = Array.from({ length: o.required }, (_, i) => `<i class="${i < ok ? 'ok' : no && i === ok ? 'no' : ''}"></i>`).join('');
+    return `<div class="approval"><span class="pips" aria-hidden="true">${pips}</span><span>Freigaben ${ok}/${o.required}${list.length ? ': ' : ''}
+      ${list.map((a) => `${a.decision === 'approve' ? '✔' : '✖'} ${esc(a.admin_name)}${a.comment ? ` („${esc(a.comment)}“)` : ''}`).join(', ')}</span></div>`;
+  };
   const actions = (type, e) => (e.can_decide
     ? `<div class="row"><button class="btn small" data-act="approve" data-type="${type}" data-id="${e.id}">Freigeben</button>
        <button class="btn danger small" data-act="reject" data-type="${type}" data-id="${e.id}">Ablehnen</button></div>`
-    : e.status === 'pending' ? '<p class="muted small">Wartet auf die Freigabe eines anderen Admins.</p>' : '');
-  const userCard = (u) => `<div class="card"><div class="row spread"><div><strong>${esc(u.name)}</strong> ${badge(u.status)}
-      ${u.role === 'admin' ? '<span class="badge">Admin</span>' : ''} ${u.is_driver ? '<span class="badge">Elterntaxi</span>' : ''}</div>
-      ${u.status === 'active' && u.id !== o.me ? `<button class="btn danger small" data-act="disable" data-type="user" data-id="${u.id}">Deaktivieren</button>` : ''}</div>
-    <div class="small">${esc(u.email)} · ${telLink(u.phone)}</div>
-    <div class="small muted">${u.self_registered ? 'Selbst registriert' : `Angelegt von ${esc(u.created_by_name)}`} am ${esc(new Date(u.created_at + 'Z').toLocaleDateString('de-DE'))}</div>
+    : e.status === 'pending' ? '<p class="muted small" style="margin:0">Wartet auf die Freigabe eines anderen Admins.</p>' : '');
+  const disableBtn = (type, id) => `<button class="btn ghost small" style="color:var(--red-600)" data-act="disable" data-type="${type}" data-id="${id}">Deaktivieren</button>`;
+  const userCard = (u) => `<div class="card"><div class="row spread"><div class="entity-head"><strong>${esc(u.name)}</strong>${badge(u.status)}
+      ${u.role === 'admin' ? '<span class="badge">Admin</span>' : ''}${u.is_driver ? '<span class="badge">Elterntaxi</span>' : ''}</div>
+      ${u.status === 'active' && u.id !== o.me ? disableBtn('user', u.id) : ''}</div>
+    <div class="entity-meta">${esc(u.email)} · ${telLink(u.phone)}<br>
+      ${u.self_registered ? 'Selbst registriert' : `Angelegt von ${esc(u.created_by_name)}`} am ${esc(new Date(u.created_at + 'Z').toLocaleDateString('de-DE'))}</div>
     ${approvals(u.approvals)}${actions('user', u)}</div>`;
-  const childCard = (c) => `<div class="card"><div class="row spread"><div><strong>${esc(c.name)}</strong> ${badge(c.status)}</div>
-      ${c.status === 'active' ? `<button class="btn danger small" data-act="disable" data-type="child" data-id="${c.id}">Deaktivieren</button>` : ''}</div>
-    <div class="small">Elternteil: ${esc(c.parent_name)}${c.school_class ? ` · ${esc(c.school_class)}` : ''}${c.home_stop ? ` · ${esc(stopName(c.home_stop))}` : ''}</div>
+  const childCard = (c) => `<div class="card"><div class="row spread"><div class="entity-head"><strong>${esc(c.name)}</strong>${badge(c.status)}</div>
+      ${c.status === 'active' ? disableBtn('child', c.id) : ''}</div>
+    <div class="entity-meta">Elternteil: ${esc(c.parent_name)}${c.school_class ? ` · ${esc(c.school_class)}` : ''}${c.home_stop ? ` · ${esc(stopName(c.home_stop))}` : ''}</div>
     ${approvals(c.approvals)}${actions('child', c)}</div>`;
 
   const tabs = {
-    offen: () => `<p class="muted small">Vier-Augen-Prinzip: Jeder Eintrag braucht die Freigabe von ${o.required} verschiedenen Admins.
-        Wer einen Eintrag anlegt, gibt automatisch die erste Freigabe. Eigene Einträge (oder die eigener Kinder) kann man nicht freigeben.</p>
-      <h2>Eltern (${pendU.length})</h2>${pendU.map(userCard).join('') || '<p class="muted">Nichts offen.</p>'}
-      <h2>Kinder (${pendC.length})</h2>${pendC.map(childCard).join('') || '<p class="muted">Nichts offen.</p>'}`,
-    eltern: () => `<form class="card" id="newuser"><h2 style="margin-top:0">Elternteil / Elterntaxi anlegen</h2>
+    offen: () => `<div class="notice">${icon('shield')}<div><strong>Vier-Augen-Prinzip</strong>
+        <p>Jeder Eintrag braucht die Freigabe von ${o.required} verschiedenen Admins. Wer einen Eintrag anlegt, gibt automatisch die erste Freigabe.
+        Eigene Einträge (oder die eigener Kinder) kann man nicht freigeben.</p></div></div>
+      <h2>Eltern <span class="muted">(${pendU.length})</span></h2>${pendU.map(userCard).join('') || emptyState('shield', 'Nichts offen')}
+      <h2>Kinder <span class="muted">(${pendC.length})</span></h2>${pendC.map(childCard).join('') || emptyState('shield', 'Nichts offen')}`,
+    eltern: () => `<form class="card" id="newuser"><h2>Elternteil / Elterntaxi anlegen</h2>
         <div class="grid two">
           <label>Vor- und Nachname<input name="name" required></label>
           <label>Telefonnummer<input name="phone" type="tel" required></label>
           <label>E-Mail<input name="email" type="email" required></label>
-          <label>Startpasswort (mind. 8 Zeichen)<input name="password" minlength="8" required></label>
+          <label>Startpasswort <span class="hint">mindestens 8 Zeichen</span><input name="password" minlength="8" required></label>
           <label>Rolle<select name="role"><option value="parent">Elternteil</option><option value="admin">Admin</option></select></label>
         </div>
-        <label class="check"><input type="checkbox" name="is_driver" checked> Darf als Elterntaxi Fahrten anbieten</label>
-        <p class="error"></p><button class="btn" type="submit">Anlegen (1. Freigabe)</button></form>
-      ${o.users.map(userCard).join('')}`,
-    kinder: () => `<form class="card" id="newchild"><h2 style="margin-top:0">Kind anlegen</h2>
+        <label class="check"><input type="checkbox" name="is_driver" checked> <span>Darf als Elterntaxi Fahrten anbieten</span></label>
+        <p class="error" role="alert"></p><div class="form-actions"><button class="btn" type="submit">Anlegen (1. Freigabe)</button></div></form>
+      <h2>Alle Eltern <span class="muted">(${o.users.length})</span></h2>${o.users.map(userCard).join('')}`,
+    kinder: () => `<form class="card" id="newchild"><h2>Kind anlegen</h2>
         <div class="grid two">
           <label>Name<input name="name" required></label>
           <label>Elternteil<select name="parent_id" required><option value="">– bitte wählen –</option>
@@ -424,14 +548,15 @@ async function viewAdmin() {
           <label>Klasse / Schule<input name="school_class"></label>
           <label>Einstiegshaltestelle<select name="home_stop">${stopOptions('')}</select></label>
         </div>
-        <p class="error"></p><button class="btn" type="submit">Anlegen (1. Freigabe)</button></form>
-      ${o.children.map(childCard).join('')}`,
+        <p class="error" role="alert"></p><div class="form-actions"><button class="btn" type="submit">Anlegen (1. Freigabe)</button></div></form>
+      <h2>Alle Kinder <span class="muted">(${o.children.length})</span></h2>${o.children.map(childCard).join('')}`,
   };
 
-  $app.innerHTML = `<h1>Admin-Bereich</h1>
-    <div class="tabs">${[['offen', `Offene Freigaben (${pendU.length + pendC.length})`], ['eltern', 'Eltern'], ['kinder', 'Kinder']]
-      .map(([k, t]) => `<button data-tab="${k}" class="${k === adminTab ? 'active' : ''}">${t}</button>`).join('')}</div>
-    <div id="tab">${tabs[adminTab]()}</div>`;
+  const open = pendU.length + pendC.length;
+  $app.innerHTML = `${pageHead('Admin-Bereich')}
+    <div class="tabs" role="tablist">${[['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder']]
+      .map(([k, t]) => `<button role="tab" aria-selected="${k === adminTab}" data-tab="${k}" class="${k === adminTab ? 'active' : ''}">${t}</button>`).join('')}</div>
+    <div id="tab" role="tabpanel">${tabs[adminTab]()}</div>`;
 
   $app.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { adminTab = b.dataset.tab; viewAdmin(); }));
   $app.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
