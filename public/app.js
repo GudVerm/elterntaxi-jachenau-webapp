@@ -405,6 +405,11 @@ async function viewMine() {
 // ---------- Route & Karte ----------
 let map;
 function viewRoute() {
+  if (!state.stops.length) {
+    $app.innerHTML = `${pageHead('Route & Haltestellen', '')}${emptyState('map', 'Haltestellen konnten nicht geladen werden.',
+      esc(state.loadError || 'Bitte Internetverbindung prüfen und die Seite neu laden.'))}`;
+    return;
+  }
   $app.innerHTML = `
     ${pageHead('Route & Haltestellen', 'Buslinie 395 Lenggries – Jachenau – Niedernach/Einsiedl')}
     <div id="map" role="region" aria-label="Karte der Haltestellen"></div>
@@ -586,6 +591,6 @@ async function viewAdmin() {
     state.stops = await api('/stops');
     state.stops.forEach((s) => { state.stopById[s.id] = s; });
     await refreshMe();
-  } catch (e) { /* offline o. Ä. */ }
+  } catch (e) { state.loadError = e.message; toast(e.message); }
   render();
 }());
