@@ -78,6 +78,8 @@ const ROUTES = [
     return { ok: true };
   }],
   ['POST', /^\/children$/, (b) => rpc('add_child', { p_name: b.name, p_school_class: b.school_class || null, p_home_stop: b.home_stop || null })],
+  ['POST', /^\/children\/(\d+)\/info$/, (b, [id]) => rpc('update_child_info', { p_child_id: Number(id), p_needs_seat: !!b.needs_seat,
+    p_notes: b.notes || null, p_emergency_name: b.emergency_name || null, p_emergency_phone: b.emergency_phone || null })],
   ['GET', /^\/rides$/, () => rpc('list_rides')],
   ['POST', /^\/rides$/, (b) => rpc('create_ride', { p_from_stop: b.from_stop, p_to_stop: b.to_stop, p_depart_at: b.depart_at,
     p_seats: Number(b.seats), p_note: b.note || null })],

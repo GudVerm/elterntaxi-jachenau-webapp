@@ -138,7 +138,18 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     assert.equal((await parent('list_rides')).length, 0);
 
     // Fahrer sieht Mitfahrer mit Telefonnummer, Mitfahrer sieht Fahrer-Telefon
+    await rejects(a1('update_child_info', { p_child_id: lena.id, p_notes: 'x' }), /nicht gefunden/);
+    await rejects(parent('update_child_info', { p_child_id: lena.id, p_emergency_phone: 'abc' }), /Notfallkontakt/);
+    await parent('update_child_info', { p_child_id: lena.id, p_needs_seat: true, p_notes: 'Erdnussallergie',
+      p_emergency_name: 'Oma Maria', p_emergency_phone: '+49 8043 123' });
+    const lenaMe = (await parent('me')).children.find((c) => c.id === lena.id);
+    assert.equal(lenaMe.notes, 'Erdnussallergie');
+    assert.equal(lenaMe.needs_seat, true);
     const mine = await driver('my_rides');
+    assert.equal(mine.driving[0].passengers[0].needs_seat, true);
+    assert.equal(mine.driving[0].passengers[0].emergency_phone, '+49 8043 123');
+    // andere freigegebene Nutzer sehen die Hinweise nicht
+    assert.ok(!JSON.stringify(await a1('list_rides')).includes('Erdnuss'));
     assert.equal(mine.driving[0].passengers[0].child_name, 'Lena Mutter');
     assert.equal(mine.driving[0].passengers[0].parent_phone, '+49 170 2222222');
     const pb = await parent('my_rides');
@@ -173,6 +184,13 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     await a1('admin_disable', { p_type: 'user', p_id: paulaId });
     await rejects(parent('list_rides'), /Bitte anmelden/);
     await rejects(a1('admin_disable', { p_type: 'user', p_id: (await a1('me')).user.id }), /selbst/);
+
+    // Hilfsfunktionen (_…) dürfen über die API nicht aufrufbar sein
+    const { rows: open } = await pg.query(`SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND (has_function_privilege('anon', p.oid, 'execute')
+        OR (p.proname LIKE '\\_%' AND has_function_privilege('authenticated', p.oid, 'execute')))
+        AND p.proname NOT IN ('me', 'stats', 'push_public_key')`);
+    assert.deepEqual(open.map((r) => r.proname), []);
   } finally {
     await pg.end();
     await admin.query(`DROP DATABASE ${dbName}`);

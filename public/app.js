@@ -45,6 +45,8 @@ const ICONS = {
   ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
   key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
   baby: '<path d="M9 12h.01M15 12h.01M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M19 6.3a9 9 0 0 1 1.8 3.9 2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/>',
+  alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4M12 17h.01"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.4 3.6a2 2 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
 };
 const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const emptyState = (ic, title, text = '', action = '') => `<div class="empty">${icon(ic)}<strong>${title}</strong>${text ? `<p>${text}</p>` : ''}${action ? `<p>${action}</p>` : ''}</div>`;
@@ -364,6 +366,17 @@ function viewOffer() {
   });
 }
 
+// Hinweise und Notfallkontakt eines Kindes (nur für Eltern und den jeweiligen Fahrer)
+function childInfo(c) {
+  const parts = [];
+  if (c.needs_seat) parts.push(`<span class="badge pending">${icon('alert')}Kindersitz nötig</span>`);
+  if (c.notes) parts.push(`<span class="child-note">${icon('note')}${esc(c.notes)}</span>`);
+  if (c.emergency_phone) {
+    parts.push(`<span class="child-note">${icon('phone')}Notfall: ${esc(c.emergency_name || 'Kontakt')} · <a href="${telHref(c.emergency_phone)}">${esc(c.emergency_phone)}</a></span>`);
+  }
+  return parts.length ? `<div class="child-info">${parts.join('')}</div>` : '';
+}
+
 // ---------- Meine Fahrten ----------
 async function viewMine() {
   if (state.user.status !== 'active') { $app.innerHTML = `${pageHead('Meine Fahrten')}${pendingNotice()}`; return; }
@@ -377,7 +390,7 @@ async function viewMine() {
         dayMeta(r.depart_at) + (r.status === 'cancelled' ? badge('cancelled') : ''))}
       <div class="ride-foot">
         ${r.passengers.length ? `<ul class="people">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
-          <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span></div>
+          <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) : ''}</div>
           <div class="acts"><a class="icon-btn" href="${telHref(p.parent_phone)}" aria-label="${esc(p.parent_name)} anrufen">${icon('phone')}</a>
           ${r.status === 'open' ? `<button class="icon-btn danger" data-unbook="${p.id}" aria-label="${esc(p.child_name || p.parent_name)} entfernen" title="Entfernen">${icon('x')}</button>` : ''}</div></li>`).join('')}</ul>`
           : '<p class="small muted">Noch niemand eingebucht.</p>'}
@@ -455,8 +468,21 @@ function viewProfile() {
     </div>
     <h2 class="section-label">${icon('baby')}Meine Kinder</h2>
     ${state.children.length ? `<div class="card"><ul class="people">
-      ${state.children.map((c) => `<li>${avatar(c.name)}<div class="who"><strong>${esc(c.name)}</strong>
-        <span>${[c.school_class, c.home_stop ? `Einstieg: ${stopName(c.home_stop)}` : ''].filter(Boolean).map(esc).join(' · ') || 'keine weiteren Angaben'}</span></div>${badge(c.status)}</li>`).join('')}
+      ${state.children.map((c) => `<li class="kid">${avatar(c.name)}<div class="who"><strong>${esc(c.name)}</strong>
+        <span>${[c.school_class, c.home_stop ? `Einstieg: ${stopName(c.home_stop)}` : ''].filter(Boolean).map(esc).join(' · ') || 'keine weiteren Angaben'}</span>
+        ${childInfo(c)}
+        ${['pending', 'active'].includes(c.status) ? `<details class="kid-edit"><summary>${icon('edit')}Hinweise & Notfallkontakt</summary>
+          <form data-kid="${c.id}">
+            <p class="muted small">Sieht nur der Fahrer, bei dem ${esc(c.name.split(' ')[0])} eingebucht ist.</p>
+            <label class="check"><input type="checkbox" name="needs_seat"${c.needs_seat ? ' checked' : ''}> <span>Braucht einen Kindersitz / eine Sitzerhöhung</span></label>
+            <label>Hinweise für den Fahrer <span class="hint">optional</span><input name="notes" maxlength="300" value="${esc(c.notes || '')}" placeholder="z. B. Allergie, wird an der Haltestelle abgeholt"></label>
+            <div class="grid two">
+              <label>Notfallkontakt <span class="hint">Name</span><input name="emergency_name" maxlength="100" value="${esc(c.emergency_name || '')}" placeholder="z. B. Oma Maria"></label>
+              <label>Telefon Notfallkontakt<input name="emergency_phone" type="tel" value="${esc(c.emergency_phone || '')}" placeholder="+49 …"></label>
+            </div>
+            <p class="error" role="alert"></p>
+            <div class="form-actions"><button class="btn small" type="submit">Speichern</button></div>
+          </form></details>` : ''}</div>${badge(c.status)}</li>`).join('')}
       </ul></div>` : emptyState('baby', 'Noch keine Kinder hinterlegt', 'Füge unten dein erstes Kind hinzu.')}
     <div class="grid two" style="margin-top:1.5rem">
       <form class="card" id="kid">
@@ -478,6 +504,12 @@ function viewProfile() {
     </div>
     <div class="form-actions" style="margin-top:1rem"><button class="btn ghost" type="button" id="logout2">${icon('logout')}Abmelden</button></div>`;
   document.getElementById('logout2').addEventListener('click', () => document.getElementById('logout').click());
+  $app.querySelectorAll('form[data-kid]').forEach((f) => bindForm(f, async (d) => {
+    await api(`/children/${f.dataset.kid}/info`, { method: 'POST', body: { ...d, needs_seat: !!d.needs_seat } });
+    await refreshMe();
+    toast('Gespeichert.');
+    viewProfile();
+  }));
   bindForm(document.getElementById('kid'), async (d) => {
     await api('/children', { method: 'POST', body: d });
     await refreshMe();
