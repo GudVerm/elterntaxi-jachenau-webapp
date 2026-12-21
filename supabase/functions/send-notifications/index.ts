@@ -77,8 +77,9 @@ Deno.serve(async (req) => {
           if (r === 'ok') pushed++;
         }
       }
-      if (n.email && await sendMail(cfg, n)) mailed++;
     }));
+    // E-Mails nacheinander, damit Gmail nicht wegen vieler gleichzeitiger Verbindungen bremst
+    for (const n of items as Item[]) if (n.email && await sendMail(cfg, n)) mailed++;
   }
   return json({ ok: true, pushed, mailed });
 });
