@@ -27,6 +27,14 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
   Absage, neuen Fahrten an den eigenen Haltestellen, Abholbestätigung und Freigabe.
 - **Als App installierbar (PWA)**: eigenes Symbol auf dem Startbildschirm, auf dem iPhone über „Teilen → Zum Home-Bildschirm“
   (nötig für Push auf dem iPhone, ab iOS 16.4).
+- **Mitfahrgesuche**: Wer kein passendes Auto findet, stellt „Platz suchen“ ein (Strecke, Uhrzeit, Kinder). Elterntaxis an diesen
+  Haltestellen bekommen eine Nachricht, sehen das Gesuch in der Übersicht und nehmen die Kinder mit einem Tipp mit – in einer
+  passenden eigenen Fahrt oder einer neuen. Die Kinder sind dann direkt eingebucht.
+- **Eltern einladen**: Seite `#/einladen` mit Link, WhatsApp-Vorlage, QR-Code und druckbarem Aushang. Der Link führt direkt zur
+  Registrierung; die Freigabe durch zwei Admins bleibt.
+- **Datenschutz**: Datenschutzerklärung und Impressum (`#/datenschutz`, `#/impressum`), Einwilligung bei der Registrierung
+  (mit Zeitpunkt und Fassung gespeichert; ältere oder von Admins angelegte Konten stimmen beim nächsten Öffnen zu) und
+  „Konto löschen“ im Profil. **Vor dem Start die Angaben in `public/rechtliches.js` ausfüllen.**
 - **Route & Karte**: alle 24 Haltestellen der Buslinie 395 (Lenggries – Jachenau – Niedernach/Einsiedl) auf einer
   OpenStreetMap-Karte, Haltestellen im Gemeindegebiet Jachenau markiert. Daten in `src/stops.js`.
 
@@ -74,6 +82,7 @@ TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm test   # teste
 
 ## Vor dem Live-Betrieb
 
-- Datenschutzerklärung und Impressum ergänzen (es werden Namen, E-Mail, Telefonnummern und Kinderdaten gespeichert).
+- Name, Anschrift und E-Mail der verantwortlichen Person in `public/rechtliches.js` eintragen (Impressum und Datenschutzerklärung).
+  Die Texte sind eine Vorlage nach bestem Wissen, keine Rechtsberatung.
 - Supabase-Gratisprojekte pausieren nach 7 Tagen ohne Nutzung; dann im Dashboard wieder starten.
 - Für viel Verkehr eigene Kartenkacheln nutzen (die OSM-Kachelserver sind nur für geringe Last gedacht).

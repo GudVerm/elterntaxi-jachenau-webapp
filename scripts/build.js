@@ -18,6 +18,7 @@ fs.cpSync(path.join(figtree, 'files'), path.join(out, 'vendor', 'figtree', 'file
 // supabase-js liefert kein package.json-Export, daher über den Hauptpfad suchen
 const sbMain = require.resolve('@supabase/supabase-js', { paths: [root] });
 const sbUmd = path.join(sbMain.slice(0, sbMain.lastIndexOf(`${path.sep}dist${path.sep}`)), 'dist', 'umd', 'supabase.js');
+fs.copyFileSync(require.resolve('qrcode-generator', { paths: [root] }), path.join(out, 'vendor', 'qrcode.js'));
 fs.copyFileSync(sbUmd, path.join(out, 'vendor', 'supabase.js'));
 
 // Optional: Verbindung aus Umgebungsvariablen (z. B. GitHub-Variablen) statt aus public/config.js

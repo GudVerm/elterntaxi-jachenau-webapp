@@ -1,9 +1,9 @@
 // Service Worker: macht die Seite installierbar, hält eine Kopie für schlechten Empfang bereit
 // und zeigt Push-Benachrichtigungen an.
 // Strategie "erst Netz, dann Kopie": Nach einem Update sieht man sofort die neue Version.
-const CACHE = 'elterntaxi-v1';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'api.js', 'config.js', 'favicon.svg', 'manifest.webmanifest',
-  'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'vendor/supabase.js', 'vendor/figtree/wght.css'];
+const CACHE = 'elterntaxi-v2';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'api.js', 'config.js', 'rechtliches.js', 'favicon.svg', 'manifest.webmanifest',
+  'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'vendor/supabase.js', 'vendor/qrcode.js', 'vendor/figtree/wght.css'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
