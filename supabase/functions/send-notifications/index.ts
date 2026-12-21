@@ -4,6 +4,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { sendWebPush, type PushSub as Sub } from './webpush.ts';
 import { sendSmtp } from './smtp.ts';
+import { renderEmail } from './email.ts';
 
 type Item = { id: number; kind: string; title: string; body: string; url: string | null; email: string | null; name: string; subscriptions: Sub[] };
 
@@ -17,7 +18,6 @@ function secretKey(): string {
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 async function sendPush(cfg: Record<string, string>, sub: Sub, n: Item): Promise<'ok' | 'gone' | 'error'> {
   try {
@@ -40,14 +40,13 @@ async function sendMail(cfg: Record<string, string>, n: Item): Promise<boolean> 
   const user = Deno.env.get('SMTP_USER') || cfg.smtp_user;
   const pass = Deno.env.get('SMTP_PASS');
   if (!user || !pass || !n.email) return false;
-  const link = cfg.app_url ? new URL((n.url ?? './').replace(/^\.\//, ''), cfg.app_url).href : '';
-  const footer = 'Diese E-Mail kommt vom Elterntaxi Jachenau. Abbestellen: in der App unter Profil → Benachrichtigungen.';
+  const app = cfg.app_url ?? '';
+  const link = app ? new URL((n.url ?? './').replace(/^\.\//, ''), app).href : '';
+  const mail = renderEmail(n, link, app ? new URL('#/profil', app).href : '');
   try {
     await sendSmtp({
       from: user, fromName: 'Elterntaxi Jachenau', to: n.email, toName: n.name, subject: n.title,
-      text: `${n.body}\n\n${link ? `Zur App: ${link}\n\n` : ''}${footer}`,
-      html: `<p>${escHtml(n.body).replace(/\n/g, '<br>')}</p>${link ? `<p><a href="${escHtml(link)}">Zur App</a></p>` : ''}
-        <p style="color:#56645d;font-size:12px">${footer}</p>`,
+      text: mail.text, html: mail.html, inline: mail.inline,
     }, { host: Deno.env.get('SMTP_HOST') || 'smtp.gmail.com', port: Number(Deno.env.get('SMTP_PORT') || 465), user, pass });
     return true;
   } catch (e) {

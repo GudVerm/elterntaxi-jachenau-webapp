@@ -1,7 +1,8 @@
 // Sehr kleiner SMTP-Client für den Versand über ein Postfach (z. B. Gmail mit App-Passwort).
 // Nutzt Port 465 mit TLS von Anfang an; Port 25 und 587 sind in Supabase Edge Functions gesperrt.
 
-export type Mail = { from: string; fromName: string; to: string; toName: string; subject: string; text: string; html: string };
+export type Mail = { from: string; fromName: string; to: string; toName: string; subject: string; text: string; html: string;
+  inline?: { cid: string; contentType: string; base64: string; filename: string }[] };
 type Conn = { conn: Deno.Conn; buf: string };
 
 const te = new TextEncoder();
@@ -45,27 +46,33 @@ export async function sendSmtp(m: Mail, o: { host: string; port: number; user: s
     await cmd(c, `MAIL FROM:<${m.from}>`, 250);
     await cmd(c, `RCPT TO:<${m.to}>`, 250);
     await cmd(c, 'DATA', 354);
-    const boundary = `b${crypto.randomUUID().replace(/-/g, '')}`;
+    const alt = `a${crypto.randomUUID().replace(/-/g, '')}`;
+    const rel = `r${crypto.randomUUID().replace(/-/g, '')}`;
+    const htmlPart = ['Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap(b64(m.html))];
     const msg = [
       `From: ${addr(m.fromName, m.from)}`,
       `To: ${addr(m.toName, m.to)}`,
       `Subject: ${word(m.subject.replace(/[\r\n]/g, ' '))}`,
       `Date: ${new Date().toUTCString()}`,
       `Message-ID: <${crypto.randomUUID()}@${m.from.split('@')[1]}>`,
+      'Auto-Submitted: auto-generated',
       'MIME-Version: 1.0',
-      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+      `Content-Type: multipart/alternative; boundary="${alt}"`,
       '',
-      `--${boundary}`,
+      `--${alt}`,
       'Content-Type: text/plain; charset=UTF-8',
       'Content-Transfer-Encoding: base64',
       '',
       wrap(b64(m.text)),
-      `--${boundary}`,
-      'Content-Type: text/html; charset=UTF-8',
-      'Content-Transfer-Encoding: base64',
-      '',
-      wrap(b64(m.html)),
-      `--${boundary}--`,
+      `--${alt}`,
+      // HTML zusammen mit den eingebetteten Bildern (cid:…)
+      ...(m.inline?.length
+        ? [`Content-Type: multipart/related; boundary="${rel}"`, '', `--${rel}`, ...htmlPart,
+          ...m.inline.flatMap((f) => [`--${rel}`, `Content-Type: ${f.contentType}; name="${f.filename}"`, 'Content-Transfer-Encoding: base64',
+            `Content-ID: <${f.cid}>`, `Content-Disposition: inline; filename="${f.filename}"`, '', wrap(f.base64)]),
+          `--${rel}--`]
+        : htmlPart),
+      `--${alt}--`,
       '.',
     ].join('\r\n');
     await cmd(c, msg, 250);
