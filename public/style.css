@@ -504,6 +504,7 @@ details.danger-zone summary { cursor: pointer; color: var(--red-600); display: f
 details.danger-zone summary .icon { width: 1.1em; height: 1.1em; }
 .footer { max-width: 1040px; margin: 0 auto; padding: 0 1rem 2rem; text-align: center; font-size: .88rem; color: var(--muted); }
 .footer a { color: var(--muted); }
+.footer .made-by { display: flex; align-items: center; justify-content: center; gap: .6rem; width: fit-content; min-height: var(--tap); margin: .6rem auto 0; font-size: .82rem; text-decoration: none; }
 /* Platz für die feste Tab-Leiste, sonst liegt das Seitenende dahinter und federt beim Scrollen zurück */
 @media (max-width: 899px) { body.has-tabbar .footer { padding-bottom: calc(var(--tabbar-h) + 1.75rem + env(safe-area-inset-bottom)); } }
 
