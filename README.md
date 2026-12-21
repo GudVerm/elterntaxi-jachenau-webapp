@@ -42,6 +42,14 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
 - **Wetter- und Glättehinweis**: Auf „Fahrten“ (und bei Fahrten am selben Tag unter „Meine Fahrten“) steht die Vorhersage für die
   Jachenau zwischen 6 und 9 Uhr – vor 10 Uhr für heute, danach für den nächsten Morgen. Gewarnt wird bei Schnee, gefrierendem
   Regen, Nässe mit Frost (Glättegefahr) und Temperaturen um den Gefrierpunkt. Daten von Open-Meteo, ohne Schlüssel und ohne Kontodaten.
+- **Kalender**: Unter „Meine Fahrten“ gibt es eine Wochenansicht mit eigenen Fahrten, Buchungen, Gesuchen, Ferien und auf Wunsch freien
+  Plätzen anderer. Mit „Kalender verbinden“ erscheinen die eigenen Fahrten im Handy-Kalender (Abo über eine geheime, abschaltbare Adresse
+  oder einmalig als Datei), mit Uhrzeit, Haltestellen und Vornamen, ohne Telefonnummern.
+- **Zweites Elternteil**: Das Elternteil, bei dem ein Kind angelegt ist, lädt im Profil per Link ein weiteres Konto ein. Nach der Freigabe
+  durch zwei Admins können beide das Kind buchen und austragen und bekommen beide die Nachrichten.
+- **Zwei-Faktor-Anmeldung** mit einer Authenticator-App: für den Admin-Bereich Pflicht, für Eltern freiwillig. Die Datenbank prüft das
+  bei jedem Aufruf. Handy verloren? Ein anderer Admin setzt sie unter Admin → Eltern zurück. Gibt es keinen zweiten Admin, geht es im
+  SQL-Editor: `delete from auth.mfa_factors where user_id = (select id from profiles where email = '…');`
 - **Danke sagen**: Nach der Fahrt können Mitfahrer dem Fahrer einmal Danke sagen, auf Wunsch mit ein paar Worten. Nur der Fahrer
   sieht das (Nachricht und Zähler unter „Meine Fahrten“). Bewusst keine Sterne oder öffentlichen Noten.
 - **Admin-Übersicht**: offene Freigaben, aktive Nutzer (Fahrt oder Buchung in den letzten 30 Tagen oder demnächst), Elterntaxis,
@@ -63,6 +71,7 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
   - `supabase/migrations/` – Tabellen, Haltestellen und alle Regeln als Datenbankfunktionen
     (Vier-Augen-Prinzip, Buchen ohne Überbuchung, Sichtbarkeit von Telefonnummern …).
     Alle Tabellen sind per Row Level Security gesperrt; der Browser darf nur diese Funktionen aufrufen.
+  - `supabase/functions/calendar/` – Edge Function, die das Kalender-Abo ausliefert.
   - `supabase/functions/admin-create-user/` – Edge Function, mit der ein Admin ein Konto samt Login anlegt.
 - `public/api.js` verbindet die Oberfläche mit Supabase, `public/config.js` enthält Projekt-URL und Publishable Key
   (beide öffentlich).
@@ -75,10 +84,12 @@ Jeder Push auf `main` testet die Datenbanklogik und veröffentlicht die Seite au
 Supabase einmalig einrichten:
 
 1. Migration aus `supabase/migrations/` im SQL-Editor ausführen (oder `supabase db push`).
-2. Edge Function `admin-create-user` deployen (`supabase functions deploy admin-create-user --no-verify-jwt`).
+2. Edge Function `admin-create-user` deployen (`supabase functions deploy admin-create-user --no-verify-jwt`)
+   und `calendar` (`supabase functions deploy calendar --no-verify-jwt`).
 3. *Authentication → URL Configuration*: Site URL = Adresse der GitHub-Pages-Seite.
 4. Die ersten zwei Admins: normal registrieren, dann im SQL-Editor
    `update profiles set role = 'admin', status = 'active' where email in ('admin1@…', 'admin2@…');`
+   Danach richtet jeder Admin in der App die Zwei-Faktor-Anmeldung ein, erst dann öffnet sich der Admin-Bereich.
 
 ### Benachrichtigungen einrichten (einmalig)
 

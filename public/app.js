@@ -107,6 +107,9 @@ async function refreshMe() {
   state.children = me.children || [];
   state.notify = me.notify || {};
   state.privacy = me.privacy || null;
+  state.twoFactor = !!me.two_factor;
+  state.waitingChildren = me.waiting_children || [];
+  state.codeNeeded = !!me.code_needed; // Passwort stimmt, Code aus der Authenticator-App fehlt noch
 }
 
 // ---------- Navigation ----------
@@ -114,7 +117,8 @@ function renderNav() {
   const nav = document.getElementById('nav');
   const tabbar = document.getElementById('tabbar');
   const u = state.user;
-  const route = location.hash.split('?')[0] || '#/';
+  let route = location.hash.split('?')[0] || '#/';
+  if (route === '#/kalender') route = '#/meine'; // gehört zu „Meine Fahrten“
   // [Ziel, langer Text, kurzer Text (Handy), Symbol, Hervorhebung]
   const primary = !u
     ? [['#/', 'Anmelden', 'Anmelden', 'login'], ['#/registrieren', 'Registrieren', 'Registrieren', 'userPlus'], ['#/route', 'Route & Karte', 'Karte', 'map']]
@@ -141,6 +145,8 @@ const routes = {
   '#/registrieren': () => viewRegister(),
   '#/anbieten': () => viewOffer(),
   '#/meine': () => viewMine(),
+  '#/kalender': () => viewCalendar(),
+  '#/kind': () => viewChildInvite(),
   '#/route': () => viewRoute(),
   '#/profil': () => viewProfile(),
   '#/admin': () => {
@@ -155,26 +161,32 @@ const routes = {
   '#/datenschutz': () => viewPrivacy(),
   '#/impressum': () => viewImpressum(),
 };
-const PUBLIC_ROUTES = ['#/', '#/registrieren', '#/route', '#/einladen', '#/datenschutz', '#/impressum'];
+const PUBLIC_ROUTES = ['#/', '#/registrieren', '#/route', '#/einladen', '#/kind', '#/datenschutz', '#/impressum'];
 
 async function render() {
   if (state.user) { try { await refreshMe(); } catch (e) { /* ignore */ } }
   renderNav();
   const route = location.hash.split('?')[0] || '#/';
   const view = routes[route] || routes['#/'];
+  const legalPage = ['#/datenschutz', '#/impressum'].includes(route);
+  if (state.codeNeeded && !legalPage) { viewCode(); hideNudge(); return; }
   const needsLogin = !PUBLIC_ROUTES.includes(route);
   if (needsLogin && !state.user) { location.hash = '#/'; return; }
-  const legalPage = ['#/datenschutz', '#/impressum'].includes(route);
+  // Einladung zu einem Kind, die vor dem Anmelden geöffnet wurde
+  if (state.user && !needsConsent() && route === '#/' && savedInvite()) { location.hash = `#/kind?code=${savedInvite()}`; return; }
   try { await (needsConsent() && !legalPage ? viewConsent() : view()); } catch (e) { $app.innerHTML = `<div class="card error">${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);
-  updateNudge();
+  // Beim Annehmen einer Einladung nicht mit dem Installationshinweis dazwischenkommen
+  if (route === '#/kind') hideNudge(); else updateNudge();
 }
 window.addEventListener('hashchange', render);
 // Beim Zurückkehren in die App neue Hinweise zeigen
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible' || !state.user) return;
   try {
-    await refreshMe(); renderNav();
+    await refreshMe();
+    if (!state.user) { render(); return; }
+    renderNav();
     // Live-Status auffrischen, aber nicht, während gerade ein Formular offen ist
     if (location.hash.split('?')[0] === '#/meine' && !needsConsent() && !$app.querySelector('details[open]')) await viewMine();
   } catch (e) { /* offline */ }
@@ -191,6 +203,31 @@ function pendingNotice() {
 const pageHead = (title, sub = '', action = '') => `<div class="page-head"><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${action}</div>`;
 
 // ---------- Anmelden / Registrieren ----------
+// Zweiter Schritt nach dem Passwort
+const codeInput = () => `<label>Code aus der Authenticator-App
+  <input class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="123 456" required></label>`;
+function viewCode() {
+  $app.innerHTML = `${pageHead('Noch ein Schritt', 'Dein Konto ist mit der Zwei-Faktor-Anmeldung geschützt.')}
+    <form class="card" id="code" style="max-width:460px">
+      ${codeInput()}
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn" type="submit">Weiter</button>
+        <button class="btn ghost" type="button" id="code-cancel">Abbrechen</button></div>
+      <p class="small muted">Handy verloren oder App gelöscht? Ein Admin kann die Zwei-Faktor-Anmeldung für dich zurücksetzen.</p>
+    </form>`;
+  const f = document.getElementById('code');
+  bindForm(f, async (d) => {
+    await api('/login/code', { method: 'POST', body: d });
+    await refreshMe();
+    render();
+  });
+  f.code.focus();
+  document.getElementById('code-cancel').addEventListener('click', async () => {
+    await api('/logout', { method: 'POST' });
+    state.codeNeeded = false; state.user = null; location.hash = '#/'; render();
+  });
+}
+
 const MOUNTAINS = `<svg class="mountains" viewBox="0 0 1200 90" preserveAspectRatio="none" aria-hidden="true">
   <path d="M0 90V58l120-34 90 28 130-46 110 40 80-18 140 44 120-52 110 36 100-22 120 40 80-14v50z" fill="#4f9874"/>
   <path d="M0 90V70l160-26 120 22 150-40 140 36 110-16 150 30 140-38 120 30 110-12v34z" fill="#f5f6f2"/></svg>`;
@@ -240,6 +277,8 @@ function viewRegister() {
   let count = 1;
   $app.innerHTML = `
     ${pageHead('Registrieren', 'Einmalig – danach prüfen zwei Admins deine Angaben (Vier-Augen-Prinzip).')}
+    ${savedInvite() ? `<div class="notice">${icon('baby')}<div><strong>Du wurdest zu einem Kind eingeladen.</strong>
+      <p>Trag dieses Kind hier nicht noch einmal ein. Es wird nach der Anmeldung mit deinem Konto verknüpft.</p></div></div>` : ''}
     <form id="reg">
       <div class="card">
         <h2>Über dich</h2>
@@ -560,6 +599,7 @@ async function viewMine() {
   $app.innerHTML = `
     ${pageHead('Meine Fahrten', my.thanks_total ? `<span class="thanks-total">${icon('heart')}${my.thanks_total === 1 ? 'Ein Dankeschön' : `${my.thanks_total} Dankeschöns`} für deine Fahrten – schön, dass du fährst!</span>` : '',
       `<a class="btn secondary" href="#/suchen">${icon('search')}Platz suchen</a>`)}
+    ${mineTabs('list')}
     ${[...my.driving, ...my.booked].some((r) => r.status === 'open' && new Date(r.depart_at).toDateString() === today) ? '<div data-weather></div>' : ''}
     ${absentBox(my.booked)}
     ${reqs.mine.length ? `<h2 class="section-label">${icon('search')}Meine Gesuche</h2>${reqs.mine.map(myRequestCard).join('')}` : ''}
@@ -590,7 +630,7 @@ async function viewMine() {
       ${liveNotice(b)}
       <div class="ride-foot"><ul class="people"><li>${avatar(b.child_name || state.user.name)}
         <div class="who"><strong>${esc(b.child_name || 'ich selbst')}</strong><span>Fahrer/in: ${esc(b.driver_name)} · <span class="nowrap">${esc(b.driver_phone)}</span></span>
-          ${checkinState(b)}</div>
+          ${b.booked_by_name ? `<span>Gebucht von ${esc(b.booked_by_name)}</span>` : ''}${checkinState(b)}</div>
         <div class="acts"><a class="icon-btn" href="${telHref(b.driver_phone)}" aria-label="${esc(b.driver_name)} anrufen">${icon('phone')}</a>
         ${b.status === 'open' && !b.picked_up_at && expectedAt(b) > new Date() ? `<button class="icon-btn danger" data-unbook="${b.booking_id}" aria-label="Buchung stornieren" title="Buchung stornieren">${icon('x')}</button>` : ''}</div></li></ul>
         ${bookedExtras(b, thankedRides, my.booked)}</div>
@@ -842,7 +882,12 @@ function viewProfile() {
     ${state.children.length ? `<div class="card"><ul class="people">
       ${state.children.map((c) => `<li class="kid">${avatar(c.name)}<div class="who"><strong>${esc(c.name)}</strong>
         <span>${[c.school_class, c.home_stop ? `Einstieg: ${stopName(c.home_stop)}` : ''].filter(Boolean).map(esc).join(' · ') || 'keine weiteren Angaben'}</span>
-        ${childInfo(c)}</div>${badge(c.status)}
+        ${childInfo(c)}${otherParents(c)}</div>${badge(c.status)}
+        ${c.own && c.status !== 'rejected' && c.status !== 'disabled' && state.user.status === 'active' ? `<details class="kid-edit"><summary>${icon('userPlus')}Zweites Elternteil einladen</summary>
+          <p class="muted small">Schick den Link dem anderen Elternteil. Nach dem Annehmen prüfen zwei Admins die Verknüpfung. Danach könnt ihr
+            ${esc(c.name.split(' ')[0])} beide buchen und austragen, bekommt beide die Nachrichten und seht beide Hinweise und Notfallkontakt.</p>
+          <div class="form-actions"><button class="btn small" type="button" data-invitechild="${c.id}" data-name="${esc(c.name.split(' ')[0])}">Link erstellen</button></div>
+          <div data-invitebox></div></details>` : ''}
         ${['pending', 'active'].includes(c.status) ? `<details class="kid-edit"><summary>${icon('edit')}Hinweise & Notfallkontakt</summary>
           <form data-kid="${c.id}">
             <p class="muted small">Sieht nur der Fahrer, bei dem ${esc(c.name.split(' ')[0])} eingebucht ist.</p>
@@ -856,7 +901,10 @@ function viewProfile() {
             <div class="form-actions"><button class="btn small" type="submit">Speichern</button></div>
           </form></details>` : ''}</li>`).join('')}
       </ul></div>` : emptyState('baby', 'Noch keine Kinder hinterlegt', 'Füge unten dein erstes Kind hinzu.')}
+    ${state.waitingChildren.length ? `<div class="notice">${icon('info')}<div><strong>Verknüpfung mit ${esc(state.waitingChildren.join(' und '))} wartet auf Freigabe.</strong>
+      <p>Zwei Admins prüfen sie noch.</p></div></div>` : ''}
     ${notifyCard()}
+    ${twoFactorCard()}
     ${installCard()}
     <div class="grid two" style="margin-top:1.5rem">
       <form class="card" id="kid">
@@ -882,6 +930,8 @@ function viewProfile() {
   bindInstall();
   bindDeleteAccount();
   bindNotifyCard();
+  bindTwoFactorCard(viewProfile);
+  bindChildParents();
   document.getElementById('logout2').addEventListener('click', () => document.getElementById('logout').click());
   $app.querySelectorAll('form[data-kid]').forEach((f) => bindForm(f, async (d) => {
     await api(`/children/${f.dataset.kid}/info`, { method: 'POST', body: { ...d, needs_seat: !!d.needs_seat } });
@@ -936,15 +986,15 @@ function weekChart(weeks) {
     </table></div></details>`;
 }
 
-function adminDashboard(o, s, pendU, pendC) {
-  const open = [...pendU, ...pendC];
+function adminDashboard(o, s, pendU, pendC, pendL) {
+  const open = [...pendU, ...pendC, ...pendL];
   const mine = open.filter((e) => e.can_decide).length;
   const tile = (label, value, sub, extra = '') => `<div class="card tile"><span class="tile-label">${label}</span><strong>${value}</strong><span class="muted small">${sub}</span>${extra}</div>`;
   const now = new Date();
   // Voreinstellung: laufendes Schuljahr (ab 1. September) bis heute
   const from = new Date(now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1, 8, 1);
   return `<div class="tiles">
-      ${tile('Offene Freigaben', open.length, open.length ? `${plural(pendU.length, 'Elternteil', 'Eltern')}, ${plural(pendC.length, 'Kind', 'Kinder')}` : 'Alles erledigt',
+      ${tile('Offene Freigaben', open.length, open.length ? `${plural(pendU.length, 'Elternteil', 'Eltern')}, ${plural(pendC.length, 'Kind', 'Kinder')}${pendL.length ? `, ${plural(pendL.length, 'Verknüpfung', 'Verknüpfungen')}` : ''}` : 'Alles erledigt',
     open.length ? `<button class="btn small${mine ? '' : ' secondary'}" data-tab="offen">${mine ? `${mine} für dich` : 'Ansehen'}</button>` : '')}
       ${tile('Aktive Nutzer', s.users_recent, `von ${s.users_active} Freigegebenen, letzte 30 Tage und geplant`)}
       ${tile('Elterntaxis', s.drivers_active, 'dürfen Fahrten anbieten')}
@@ -993,11 +1043,20 @@ let adminTab = 'uebersicht';
 const ADMIN_TABS = ['uebersicht', 'offen', 'eltern', 'kinder', 'ferien', 'feedback'];
 async function viewAdmin() {
   if (state.user.role !== 'admin') { location.hash = '#/'; return; }
-  const [o, feedback, holidays, stats] = await Promise.all([
+  if (!state.twoFactor) {
+    $app.innerHTML = `${pageHead('Admin-Bereich')}
+      <div class="notice">${icon('shield')}<div><strong>Bitte zuerst die Zwei-Faktor-Anmeldung einrichten</strong>
+        <p>Admins sehen Namen, Telefonnummern und Hinweise zu allen Kindern. Deshalb reicht hier ein Passwort allein nicht aus.</p></div></div>
+      ${twoFactorCard()}`;
+    bindTwoFactorCard(viewAdmin);
+    return;
+  }
+  const [o, feedback, holidays, stats, secured] = await Promise.all([
     api('/admin/overview'), api('/admin/feedback'), adminTab === 'ferien' ? api('/holidays') : [],
-    adminTab === 'uebersicht' ? api('/admin/stats') : null]);
+    adminTab === 'uebersicht' ? api('/admin/stats') : null, adminTab === 'eltern' ? api('/admin/2fa') : []]);
   const pendU = o.users.filter((u) => u.status === 'pending');
   const pendC = o.children.filter((c) => c.status === 'pending');
+  const pendL = o.links.filter((l) => l.status === 'pending');
   const parents = o.users.filter((u) => u.status !== 'rejected' && u.status !== 'disabled');
 
   const approvals = (list) => {
@@ -1013,23 +1072,31 @@ async function viewAdmin() {
     : e.status === 'pending' ? '<p class="muted small" style="margin:0">Wartet auf die Freigabe eines anderen Admins.</p>' : '');
   const disableBtn = (type, id) => `<button class="btn ghost small" style="color:var(--red-600)" data-act="disable" data-type="${type}" data-id="${id}">Deaktivieren</button>`;
   const userCard = (u) => `<div class="card"><div class="row spread"><div class="entity-head"><strong>${esc(u.name)}</strong>${badge(u.status)}
-      ${u.role === 'admin' ? '<span class="badge">Admin</span>' : ''}${u.is_driver ? '<span class="badge">Elterntaxi</span>' : ''}</div>
+      ${u.role === 'admin' ? '<span class="badge">Admin</span>' : ''}${u.is_driver ? '<span class="badge">Elterntaxi</span>' : ''}
+      ${secured.includes(u.id) ? `<span class="badge active">${icon('key')}Zwei-Faktor</span>` : ''}</div>
       ${u.status === 'active' && u.id !== o.me ? disableBtn('user', u.id) : ''}</div>
     <div class="entity-meta">${esc(u.email)} · ${telLink(u.phone)}<br>
       ${u.self_registered ? 'Selbst registriert' : `Angelegt von ${esc(u.created_by_name)}`} am ${esc(new Date(u.created_at).toLocaleDateString('de-DE'))}</div>
+    ${secured.includes(u.id) && u.id !== o.me ? `<button class="link-btn small reset-2fa" data-reset2fa="${u.id}" data-name="${esc(u.name)}">Handy verloren? Zwei-Faktor zurücksetzen</button>` : ''}
     ${approvals(u.approvals)}${actions('user', u)}</div>`;
   const childCard = (c) => `<div class="card"><div class="row spread"><div class="entity-head"><strong>${esc(c.name)}</strong>${badge(c.status)}</div>
       ${c.status === 'active' ? disableBtn('child', c.id) : ''}</div>
-    <div class="entity-meta">Elternteil: ${esc(c.parent_name)}${c.school_class ? ` · ${esc(c.school_class)}` : ''}${c.home_stop ? ` · ${esc(stopName(c.home_stop))}` : ''}</div>
+    <div class="entity-meta">Elternteil: ${esc([c.parent_name, ...o.links.filter((l) => l.child_id === c.id && l.status === 'active').map((l) => l.user_name)].join(' und '))}${c.school_class ? ` · ${esc(c.school_class)}` : ''}${c.home_stop ? ` · ${esc(stopName(c.home_stop))}` : ''}</div>
     ${approvals(c.approvals)}${actions('child', c)}</div>`;
 
+  const linkCard = (l) => `<div class="card"><div class="entity-head"><strong>${esc(l.user_name)}</strong>${badge(l.status)}</div>
+    <div class="entity-meta">Möchte als weiteres Elternteil mit <strong>${esc(l.child_name)}</strong> verknüpft werden, eingeladen von ${esc(l.parent_name)}.<br>
+      ${esc(l.user_email)} · ${telLink(l.user_phone)}${l.user_status === 'pending' ? '<br>Das Konto selbst wartet auch noch auf Freigabe.' : ''}</div>
+    ${approvals(l.approvals)}${actions('link', l)}</div>`;
+
   const tabs = {
-    uebersicht: () => adminDashboard(o, stats, pendU, pendC),
+    uebersicht: () => adminDashboard(o, stats, pendU, pendC, pendL),
     offen: () => `<div class="notice">${icon('shield')}<div><strong>Vier-Augen-Prinzip</strong>
         <p>Jeder Eintrag braucht die Freigabe von ${o.required} verschiedenen Admins. Wer einen Eintrag anlegt, gibt automatisch die erste Freigabe.
         Eigene Einträge (oder die eigener Kinder) kann man nicht freigeben.</p></div></div>
       <h2>Eltern <span class="muted">(${pendU.length})</span></h2>${pendU.map(userCard).join('') || emptyState('shield', 'Nichts offen')}
-      <h2>Kinder <span class="muted">(${pendC.length})</span></h2>${pendC.map(childCard).join('') || emptyState('shield', 'Nichts offen')}`,
+      <h2>Kinder <span class="muted">(${pendC.length})</span></h2>${pendC.map(childCard).join('') || emptyState('shield', 'Nichts offen')}
+      ${pendL.length ? `<h2>Zweites Elternteil <span class="muted">(${pendL.length})</span></h2>${pendL.map(linkCard).join('')}` : ''}`,
     eltern: () => `<form class="card" id="newuser"><h2>Elternteil / Elterntaxi anlegen</h2>
         <div class="grid two">
           <label>Vor- und Nachname<input name="name" required></label>
@@ -1074,7 +1141,7 @@ async function viewAdmin() {
 
   tabs.feedback = () => feedbackList(feedback);
   const newFeedback = feedback.filter((f) => !f.done_at).length;
-  const open = pendU.length + pendC.length;
+  const open = pendU.length + pendC.length + pendL.length;
   $app.innerHTML = `${pageHead('Admin-Bereich', '', `<a class="btn secondary" href="#/einladen">${icon('qr')}Eltern einladen</a>`)}
     <div class="tabs" role="tablist">${[['uebersicht', 'Übersicht'], ['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder'], ['ferien', 'Ferien'],
       ['feedback', `Feedback${newFeedback ? `<span class="count">${newFeedback}</span>` : ''}`]]
@@ -1093,6 +1160,10 @@ async function viewAdmin() {
         : r.status === 'rejected' ? 'Abgelehnt.' : 'Erste Freigabe erteilt. Ein weiterer Admin muss bestätigen.');
       viewAdmin();
     } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-reset2fa]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`Zwei-Faktor-Anmeldung von ${b.dataset.name} zurücksetzen?\n\nBitte nur, wenn du sicher bist, dass die Person selbst darum bittet, zum Beispiel nach einem Anruf. Alle ihre Geräte werden abgemeldet.`)) return;
+    try { await api(`/admin/2fa/${b.dataset.reset2fa}/reset`, { method: 'POST' }); toast('Zurückgesetzt. Die Anmeldung geht jetzt wieder nur mit Passwort.'); viewAdmin(); } catch (e) { toast(e.message); }
   }));
   $app.querySelectorAll('[data-fbdone]').forEach((b) => b.addEventListener('click', async () => {
     try { await api(`/admin/feedback/${b.dataset.fbdone}/done`, { method: 'POST', body: { done: b.dataset.done === '1' } }); viewAdmin(); } catch (e) { toast(e.message); }
@@ -1131,8 +1202,8 @@ async function viewAdmin() {
 
 // ---------- Feedback ----------
 const FEEDBACK_KINDS = { problem: 'Etwas klappt nicht', idee: 'Ich habe eine Idee', lob: 'Das ist gut' };
-const PAGE_NAMES = { '#/': 'Fahrten', '#/anbieten': 'Fahrt anbieten', '#/meine': 'Meine Fahrten', '#/route': 'Route & Karte', '#/profil': 'Profil',
-  '#/admin': 'Admin', '#/hinweise': 'Benachrichtigungen', '#/suchen': 'Platz suchen', '#/einladen': 'Einladen' };
+const PAGE_NAMES = { '#/': 'Fahrten', '#/anbieten': 'Fahrt anbieten', '#/meine': 'Meine Fahrten', '#/kalender': 'Kalender', '#/route': 'Route & Karte', '#/profil': 'Profil',
+  '#/admin': 'Admin', '#/kind': 'Einladung zu einem Kind', '#/hinweise': 'Benachrichtigungen', '#/suchen': 'Platz suchen', '#/einladen': 'Einladen' };
 
 function viewFeedback() {
   const from = new URLSearchParams(location.hash.split('?')[1] || '').get('von') || '#/';
@@ -1176,7 +1247,7 @@ async function viewNotifications() {
   };
   const KIND_ICON = { booking: 'userPlus', unbooked: 'x', removed: 'x', cancelled: 'ban', new_ride: 'car', new_series: 'repeat',
     picked_up: 'car', arrived: 'check', approved: 'shield', new_request: 'search', request_matched: 'check',
-    departed: 'car', delay: 'clock', absent: 'x', feedback: 'message' };
+    departed: 'car', delay: 'clock', absent: 'x', feedback: 'message', security: 'key', co_parent: 'baby' };
   $app.innerHTML = `${pageHead('Benachrichtigungen', '', `<a class="btn ghost" href="#/profil">${icon('bell')}Einstellungen</a>`)}
     ${list.length ? `<div class="card"><ul class="people notif-list">${list.map((n) => `<li class="${n.read ? '' : 'unread'} k-${esc(n.kind)}">
       <span class="avatar notif-ic" aria-hidden="true">${icon(KIND_ICON[n.kind] || 'bell')}</span>
@@ -1408,12 +1479,12 @@ const inviteUrl = () => `${location.origin}${location.pathname}#/registrieren`;
 const INVITE_TEXT = 'Hallo! Für die Fahrten zur Schule nutzen wir das Elterntaxi Jachenau: Wer fährt, stellt freie Plätze ein, '
   + 'die anderen buchen ihre Kinder mit einem Tipp ein. Hier einmal registrieren (zwei Admins schalten dich dann frei):';
 
-function qrSvg(text, cell = 6) {
+function qrSvg(text, cell = 6, alt = 'QR-Code zur Registrierung') {
   if (!window.qrcode) return '';
   const qr = window.qrcode(0, 'M');
   qr.addData(text);
   qr.make();
-  return qr.createSvgTag({ cellSize: cell, margin: cell * 4, scalable: true, alt: 'QR-Code zur Registrierung' });
+  return qr.createSvgTag({ cellSize: cell, margin: cell * 4, scalable: true, alt });
 }
 
 // Auffälliger Verweis ganz oben auf „Fahrten“ und im Profil
@@ -1502,15 +1573,18 @@ function viewPrivacy() {
       <h2>2. Welche Daten wir speichern</h2>
       <ul>
         <li><strong>Dein Konto:</strong> Vor- und Nachname, E-Mail-Adresse, Telefonnummer, Passwort (nur verschlüsselt als Prüfwert),
-          ob du als Elterntaxi fährst, Rolle (Elternteil/Admin), Zeitpunkt deiner Einwilligung.</li>
+          ob du als Elterntaxi fährst, Rolle (Elternteil/Admin), Zeitpunkt deiner Einwilligung. Richtest du die Zwei-Faktor-Anmeldung ein,
+          auch den Schlüssel dafür.</li>
         <li><strong>Deine Kinder:</strong> Name, Klasse/Schule und Einstiegshaltestelle (freiwillig), außerdem freiwillig: ob ein Kindersitz nötig ist,
-          Hinweise für den Fahrer und ein Notfallkontakt (Name und Telefonnummer).</li>
+          Hinweise für den Fahrer und ein Notfallkontakt (Name und Telefonnummer). Lädst du ein weiteres Elternteil ein,
+          auch die Verknüpfung mit dessen Konto.</li>
         <li><strong>Fahrten:</strong> angebotene Fahrten und Rückfahrten, Buchungen, Mitfahrgesuche, Dankeschöns an Fahrer (sieht nur der Fahrer), Absagen mit Grund, die Abholbestätigung
           (Uhrzeit „eingestiegen“ und „angekommen“) sowie gemeldete Abfahrt und Verspätung. Trägst du ein Kind für heute aus, speichern wir keinen Grund.</li>
         <li><strong>Feedback:</strong> Rückmeldungen zur App, die du uns freiwillig schickst (sehen nur die Admins, mit deinem Namen).</li>
         <li><strong>Freigaben:</strong> welcher Admin wann ein Konto oder Kind freigegeben oder abgelehnt hat (Vier-Augen-Prinzip).</li>
         <li><strong>Benachrichtigungen:</strong> die Nachrichten in der App, deine Einstellungen dazu und – wenn du Push einschaltest – die
           Push-Adresse deines Geräts.</li>
+        <li><strong>Kalender-Abo:</strong> nur wenn du es einschaltest, eine geheime Adresse, unter der dein Kalender deine Fahrten abruft.</li>
         <li><strong>Technische Daten:</strong> Beim Aufruf der Seite verarbeiten unsere Dienstleister deine IP-Adresse, Zeitpunkt und Browser,
           um die Seite auszuliefern und vor Missbrauch zu schützen.</li>
       </ul>
@@ -1534,6 +1608,8 @@ function viewPrivacy() {
           Auf der Startseite stehen die Vornamen der Eltern, die am häufigsten fahren.</li>
         <li><strong>Der Fahrer</strong> sieht bei seinen Fahrten Namen und Telefonnummer der Eltern sowie die Namen, Hinweise und den
           Notfallkontakt der eingebuchten Kinder.</li>
+        <li><strong>Ein weiteres Elternteil</strong>, das du eingeladen hast und das zwei Admins freigegeben haben, sieht dieselben Angaben und
+          Fahrten des Kindes wie du, kann es buchen und austragen und seine Hinweise ändern.</li>
         <li><strong>Wer mitfährt</strong>, sieht Name und Telefonnummer des Fahrers.</li>
         <li><strong>Elternbeirat oder Gemeinde</strong> können von den Admins eine Fahrtenliste bekommen. Sie enthält nur Datum, Uhrzeit,
           Strecke, Plätze und die Anzahl der Mitfahrer, keine Namen, Kontaktdaten oder Hinweise.</li>
@@ -1552,6 +1628,8 @@ function viewPrivacy() {
           werden verschlüsselt übertragen.</li>
         <li><strong>Open-Meteo</strong> (open-meteo.com): Wetter- und Glättehinweis für die Jachenau. Dein Browser fragt dort nur die
           Vorhersage für die Jachenau ab; dabei wird deine IP-Adresse übertragen, aber keine Daten aus deinem Konto.</li>
+        <li><strong>Dein Kalender-Anbieter</strong> (z. B. Apple oder Google): nur wenn du das Kalender-Abo einschaltest. Er erhält Uhrzeit,
+          Haltestellen und die Vornamen der Mitfahrenden, aber keine Telefonnummern oder Hinweise.</li>
         <li><strong>E-Mail-Versand</strong> (Gmail, Google Ireland Ltd.): nur wenn du E-Mail-Benachrichtigungen eingeschaltet hast.
           Dafür werden deine E-Mail-Adresse und der Text der Nachricht an Google übertragen.</li>
       </ul>
@@ -1570,7 +1648,7 @@ function viewPrivacy() {
         Datenübertragbarkeit (Art. 20) und Widerspruch (Art. 21). Deine Einwilligung kannst du jederzeit mit Wirkung für die Zukunft
         widerrufen (Art. 7 Abs. 3).</p>
       <p><strong>Konto löschen:</strong> Unter <a href="#/profil">Profil</a> → „Konto löschen“ entfernst du dein Konto mit allen Kindern,
-        Fahrten, Buchungen und Gesuchen sofort. Kommende Fahrten werden abgesagt und die gebuchten Eltern informiert.
+        Fahrten, Buchungen und Gesuchen sofort. Kinder, die auch mit einem zweiten Elternteil verknüpft sind, bleiben bei dessen Konto. Kommende Fahrten werden abgesagt und die gebuchten Eltern informiert.
         Für alles andere schreib uns an ${legalMail()}.</p>
       <p>Du kannst dich außerdem bei der Datenschutzaufsicht beschweren, in Bayern beim Bayerischen Landesamt für Datenschutzaufsicht,
         Promenade 18, 91522 Ansbach, <a href="https://www.lda.bayern.de" target="_blank" rel="noopener">www.lda.bayern.de</a>.</p>
@@ -1605,6 +1683,7 @@ function deleteAccountCard() {
   return `<details class="card danger-zone"><summary><strong>${icon('ban')}Konto löschen</strong></summary>
     <form id="delacc">
       <p class="small">Dein Konto, deine Kinder, Fahrten, Buchungen, Gesuche und Benachrichtigungen werden <strong>sofort und endgültig</strong> gelöscht.
+        Kinder mit einem zweiten Elternteil bleiben bei dessen Konto.
         Kommende Fahrten, die du anbietest, werden abgesagt; die gebuchten Eltern bekommen eine Nachricht.</p>
       <label>Zur Bestätigung dein Passwort<input type="password" name="password" autocomplete="current-password" required></label>
       <p class="error" role="alert"></p>
@@ -1734,6 +1813,267 @@ function myRequestCard(q) {
     ${rideBody({ ...q, driver_name: '' }, `<div class="seats want"><strong>${plural(q.seats, 'Platz', 'Plätze')}</strong><small>gesucht</small></div>`,
       `<span>${icon('calendar')}${esc(shortDay(q.depart_at))}</span><span>${icon('user')}${esc(who)}</span>`)}
     <div class="ride-foot">${state_}</div></article>`;
+}
+
+// ---------- Kalender: Wochenansicht und Abo fürs Handy ----------
+const mineTabs = (active) => `<nav class="tabs view-tabs" aria-label="Ansicht">
+  ${[['list', '#/meine', 'Liste'], ['week', '#/kalender', 'Kalender']].map(([k, h, t]) => `<a href="${h}" class="${k === active ? 'active' : ''}"${k === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
+
+let calWeek = 0; // 0 = diese Woche; Fahrten gibt es höchstens 14 Tage im Voraus
+let calOthers = true;
+const CAL_WEEKS = 3;
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const mondayOf = (d) => addDays(d, -((d.getDay() + 6) % 7));
+
+// Alles, was in den Kalender gehört, in einer einheitlichen Form
+function calendarItems(my, series, mine, free) {
+  const items = [];
+  const names = (list) => list.map((n) => String(n).split(' ')[0]).join(', ');
+  const drivingIds = new Set(my.driving.map((r) => r.id));
+  my.driving.forEach((r) => items.push({ ...r, kind: 'drive', href: '#/meine',
+    text: r.passengers.length ? `Ich fahre ${names(r.passengers.map((p) => p.child_name || p.parent_name))}` : 'Ich fahre, noch niemand gebucht' }));
+  // Leere Termine regelmäßiger Fahrten fehlen in my.driving
+  series.forEach((x) => x.upcoming.filter((r) => !drivingIds.has(r.id) && r.status === 'open').forEach((r) => items.push({ ...x, ...r, kind: 'drive',
+    href: '#/meine', text: 'Ich fahre, noch niemand gebucht' })));
+  const byRide = new Map();
+  my.booked.forEach((b) => byRide.set(b.ride_id, [...(byRide.get(b.ride_id) || []), b]));
+  byRide.forEach((list) => items.push({ ...list[0], kind: 'booked', href: '#/meine',
+    text: `${names(list.map((b) => b.child_name || 'Ich'))} bei ${names([list[0].driver_name])}` }));
+  mine.filter((q) => q.status === 'open').forEach((q) => items.push({ ...q, kind: 'request', href: '#/meine',
+    text: `Platz gesucht für ${names([...q.child_names, ...(q.self ? ['mich'] : [])])}` }));
+  free.filter((r) => !r.own && !byRide.has(r.id)).forEach((r) => items.push({ ...r, kind: 'free', href: '#/',
+    text: `${plural(r.free, 'Platz', 'Plätze')} frei bei ${names([r.driver_name])}` }));
+  return items.sort((a, b) => new Date(a.depart_at) - new Date(b.depart_at));
+}
+
+async function viewCalendar() {
+  if (state.user.status !== 'active') { $app.innerHTML = `${pageHead('Meine Fahrten')}${pendingNotice()}`; return; }
+  const [my, series, reqs, free, holidays, url] = await Promise.all([api('/my'), state.user.is_driver ? api('/series') : [],
+    api('/requests'), api('/rides'), api('/holidays'), api('/calendar')]);
+  const items = calendarItems(my, series, reqs.mine, free);
+  const draw = () => {
+    const today = addDays(new Date(), 0);
+    const start = addDays(mondayOf(today), calWeek * 7);
+    const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+    const shown = items.filter((x) => calOthers || x.kind !== 'free');
+    const cell = (d) => {
+      const list = shown.filter((x) => dayKey(new Date(x.depart_at)) === dayKey(d));
+      const off = holidays.find((h) => isoDay(d) >= h.start_date && isoDay(d) <= h.end_date);
+      const cls = [dayKey(d) === dayKey(today) ? 'today' : '', d < today ? 'past' : '', list.length ? '' : 'none', d.getDay() % 6 ? '' : 'weekend'].join(' ');
+      return `<section class="cal-day ${cls}">
+        <h2><span>${esc(d.toLocaleDateString('de-DE', { weekday: 'short' }))}</span><strong>${d.getDate()}.</strong></h2>
+        <div class="cal-items">${off ? `<p class="cal-off">${icon('sun')}${esc(off.name)}</p>` : ''}
+          ${list.map((x) => `<a class="cal-item ${x.kind}${x.status === 'cancelled' ? ' cancelled' : ''}" href="${x.href}">
+            <strong>${esc(fmtClock(expectedAt(x)))}${x.status === 'cancelled' ? ' <em>abgesagt</em>' : x.delay_min ? ' <em>verspätet</em>' : ''}</strong>
+            <span>${esc(x.text)}</span><small>${esc(stopName(x.from_stop))} → ${esc(stopName(x.to_stop))}</small></a>`).join('')}
+          ${list.length || off ? '' : '<p class="cal-none">–</p>'}</div></section>`;
+    };
+    document.getElementById('cal').innerHTML = `
+      <div class="cal-head"><button class="icon-btn" type="button" data-week="-1" aria-label="Woche zurück"${calWeek === 0 ? ' disabled' : ''}>‹</button>
+        <div aria-live="polite"><strong>${['Diese Woche', 'Nächste Woche', 'Übernächste Woche'][calWeek]}</strong>
+          <span class="muted small">${shortDate(days[0])} – ${shortDate(days[6])}</span></div>
+        <button class="icon-btn" type="button" data-week="1" aria-label="Woche vor"${calWeek === CAL_WEEKS - 1 ? ' disabled' : ''}>›</button></div>
+      <div class="cal-week">${days.map(cell).join('')}</div>
+      <div class="cal-legend small"><span class="drive">Ich fahre</span><span class="booked">Eingebucht</span><span class="request">Gesuch</span>
+        <label class="check"><input type="checkbox" id="cal-others"${calOthers ? ' checked' : ''}> <span>Freie Plätze anderer zeigen</span></label></div>`;
+    document.querySelectorAll('[data-week]').forEach((b) => b.addEventListener('click', () => { calWeek += Number(b.dataset.week); draw(); }));
+    document.getElementById('cal-others').addEventListener('change', (e) => { calOthers = e.target.checked; draw(); });
+  };
+  $app.innerHTML = `${pageHead('Meine Fahrten', '', `<a class="btn secondary" href="#/suchen">${icon('search')}Platz suchen</a>`)}
+    ${mineTabs('week')}<div id="cal"></div><div id="calfeed">${calendarFeedCard(url)}</div>`;
+  draw();
+  bindCalendarFeed(url);
+}
+
+function calendarFeedCard(url) {
+  const head = `<h2>${icon('calendar')} Im Handy-Kalender anzeigen</h2>`;
+  if (!url) {
+    return `<div class="card feed">${head}
+      <p class="muted small">Deine Fahrten erscheinen in deinem eigenen Kalender und werden dort automatisch aktualisiert, auch bei Absagen.
+        Dein Kalender-Anbieter (z. B. Apple oder Google) bekommt dafür Uhrzeit, Haltestellen und Vornamen, keine Telefonnummern.</p>
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn" type="button" id="feed-on">Kalender verbinden</button></div></div>`;
+  }
+  const webcal = url.replace(/^https?:/, 'webcal:');
+  const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`;
+  const once = `<a class="btn ${isAndroid() ? '' : 'secondary'}" href="${esc(url)}&einmalig=1" target="_blank" rel="noopener">${icon('download')}Einmal übernehmen</a>`;
+  const abo = `<a class="btn" href="${esc(webcal)}">${icon('calendar')}Kalender abonnieren</a>`;
+  return `<div class="card feed">${head}
+    <div class="form-actions">${isAndroid() ? once : abo + once}</div>
+    <p class="muted small">${isAndroid() ? '' : '<b>Abonnieren</b> hält den Kalender aktuell (iPhone, Mac, Outlook). '}<b>Einmal übernehmen</b> trägt die jetzt geplanten Fahrten ein.
+      Spätere Änderungen und Absagen kommen dabei nicht an.</p>
+    <p class="small"><b>Google Kalender:</b> einmal am Computer <a href="${esc(google)}" target="_blank" rel="noopener">hier abonnieren</a>, dann erscheint er auch auf dem Android-Handy.
+      Google aktualisiert manchmal erst nach vielen Stunden. Kurzfristige Absagen siehst du zuerst hier in der App.</p>
+    <details><summary>Adresse anzeigen, erneuern oder ausschalten</summary>
+      <p class="small muted">Wer diese Adresse kennt, sieht deine Fahrten. Gib sie nicht weiter.</p>
+      <div class="copy-row"><input id="feed-url" value="${esc(url)}" readonly aria-label="Kalender-Adresse"><button class="btn secondary" type="button" id="feed-copy">Kopieren</button></div>
+      <div class="form-actions"><button class="btn ghost small" type="button" id="feed-new">Neue Adresse</button>
+        <button class="btn danger small" type="button" id="feed-off">Ausschalten</button></div></details>
+    <p class="error" role="alert"></p></div>`;
+}
+
+async function copyText(text, input) {
+  try { await navigator.clipboard.writeText(text); } catch (e) { input.select(); document.execCommand('copy'); }
+  toast('Kopiert.');
+}
+
+function bindCalendarFeed(url) {
+  const box = document.getElementById('calfeed');
+  const on = (id, fn) => {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { await fn(); } catch (e) { box.querySelector('.error').textContent = e.message; }
+      b.disabled = false;
+    });
+  };
+  const show = (next) => { box.innerHTML = calendarFeedCard(next); bindCalendarFeed(next); };
+  on('feed-on', async () => show(await api('/calendar', { method: 'POST' })));
+  on('feed-copy', () => copyText(url, document.getElementById('feed-url')));
+  on('feed-new', async () => {
+    if (!confirm('Neue Adresse erstellen? Die bisherige gilt dann nicht mehr und du musst den Kalender neu verbinden.')) return;
+    show(await api('/calendar', { method: 'POST' })); toast('Neue Adresse erstellt.');
+  });
+  on('feed-off', async () => {
+    if (!confirm('Kalender-Abo ausschalten?')) return;
+    await api('/calendar', { method: 'DELETE' }); show(null); toast('Kalender-Abo ausgeschaltet.');
+  });
+}
+
+// ---------- Zwei-Faktor-Anmeldung ----------
+function twoFactorCard() {
+  const admin = state.user.role === 'admin';
+  return `<div class="card" id="twofa"><h2>${icon('key')} Zwei-Faktor-Anmeldung ${state.twoFactor ? '<span class="badge active">aktiv</span>' : ''}</h2>
+    <p class="muted small">Beim Anmelden gibst du zusätzlich zum Passwort einen Code aus einer App auf deinem Handy ein. So kommt niemand in dein Konto,
+      der nur dein Passwort kennt. ${admin ? 'Für den Admin-Bereich ist sie Pflicht.' : 'Freiwillig, aber empfohlen.'}</p>
+    <div data-2fa-body>${state.twoFactor ? '' : `<p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn${admin ? '' : ' secondary'}" type="button" data-2fa-start>Einrichten</button></div>`}</div></div>`;
+}
+
+async function bindTwoFactorCard(reload) {
+  const card = document.getElementById('twofa');
+  if (!card) return;
+  const body = card.querySelector('[data-2fa-body]');
+  const bindStart = () => {
+    const b = body.querySelector('[data-2fa-start]');
+    if (b) b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { showTwoFactorSetup(body, await api('/2fa/start', { method: 'POST' }), reload); } catch (e) { body.querySelector('.error').textContent = e.message; b.disabled = false; }
+    });
+  };
+  if (!state.twoFactor) { bindStart(); return; }
+  try {
+    const list = await api('/2fa');
+    body.innerHTML = `<ul class="people">${list.map((f) => `<li>${icon('key')}<div class="who"><strong>Authenticator-App</strong><span>${esc(f.name || shortDay(f.created_at))}</span></div>
+        <button class="icon-btn danger" type="button" data-2fa-del="${esc(f.id)}" aria-label="Entfernen" title="Entfernen">${icon('x')}</button></li>`).join('')}</ul>
+      <p class="small muted">Tipp: Richte sie auf einem zweiten Gerät ein, falls dein Handy verloren geht. Sonst kann ein anderer Admin sie zurücksetzen.</p>
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn secondary small" type="button" data-2fa-start>${icon('plus')}Weiteres Gerät</button></div>`;
+    bindStart();
+    body.querySelectorAll('[data-2fa-del]').forEach((b) => b.addEventListener('click', async () => {
+      const last = list.length === 1;
+      if (!confirm(last ? `Zwei-Faktor-Anmeldung ausschalten?${state.user.role === 'admin' ? ' Der Admin-Bereich ist dann gesperrt, bis du sie wieder einrichtest.' : ''}`
+        : 'Dieses Gerät entfernen?')) return;
+      try { await api(`/2fa/${b.getAttribute('data-2fa-del')}`, { method: 'DELETE' }); await refreshMe(); toast(last ? 'Zwei-Faktor-Anmeldung ausgeschaltet.' : 'Entfernt.'); reload(); } catch (e) { toast(e.message); }
+    }));
+  } catch (e) { body.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+
+function showTwoFactorSetup(body, f, reload) {
+  const phone = isIOS() || isAndroid();
+  const qr = `<div class="qr twofa-qr">${qrSvg(f.uri, 5, 'QR-Code für die Authenticator-App')}</div>`;
+  const key = `<div class="copy-row"><input id="twofa-key" value="${esc(f.secret)}" readonly aria-label="Schlüssel"><button class="btn secondary" type="button" data-copykey>Kopieren</button></div>`;
+  body.innerHTML = `<ol class="steps">
+      <li><strong>App bereithalten</strong><span>Zum Beispiel „Passwörter“ (iPhone ab iOS 18), Google Authenticator oder Microsoft Authenticator.</span></li>
+      <li><strong>Elterntaxi hinzufügen</strong><span>${phone ? 'Tippe auf den Knopf. Klappt das nicht, füge den Schlüssel in der App von Hand ein.' : 'Scanne den QR-Code mit der App.'}</span></li>
+      <li><strong>Code eingeben</strong><span>Die App zeigt einen sechsstelligen Code, der alle 30 Sekunden wechselt.</span></li></ol>
+    ${phone ? `<div class="form-actions"><a class="btn secondary" href="${esc(f.uri)}">In Authenticator-App öffnen</a></div>${key}
+      <details><summary>QR-Code für ein anderes Gerät</summary>${qr}</details>`
+    : `${qr}<details><summary>QR-Code geht nicht? Schlüssel von Hand eingeben</summary>${key}</details>`}
+    <form id="twofa-form">${codeInput()}<p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn" type="submit">Aktivieren</button><button class="btn ghost" type="button" data-2fa-cancel>Abbrechen</button></div>
+      <p class="small muted">Andere Geräte, auf denen du angemeldet bist, werden dabei abgemeldet.</p></form>`;
+  body.querySelector('[data-copykey]').addEventListener('click', () => copyText(f.secret, document.getElementById('twofa-key')));
+  body.querySelector('[data-2fa-cancel]').addEventListener('click', () => reload());
+  bindForm(document.getElementById('twofa-form'), async (d) => {
+    await api('/2fa/confirm', { method: 'POST', body: { id: f.id, code: d.code } });
+    await refreshMe();
+    toast('Zwei-Faktor-Anmeldung ist aktiv.');
+    reload();
+  });
+}
+
+// ---------- Zweites Elternteil ----------
+function otherParents(c) {
+  const list = (c.parents || []).filter((p) => !p.me);
+  const mine = (c.parents || []).find((p) => p.me && p.link_id);
+  if (!list.length) return '';
+  return `<div class="co-parents">${list.map((p) => `<span class="small">${icon('user')}${c.own ? 'Zweites Elternteil' : 'Elternteil'}: ${esc(p.name)}
+      ${p.status === 'pending' ? badge('pending') : ''}${c.own ? `<button type="button" class="link-btn" data-unlink="${p.link_id}" data-text="${esc(`Verknüpfung von ${p.name} mit ${c.name} entfernen?`)}">Entfernen</button>` : ''}</span>`).join('')}
+    ${mine ? `<button type="button" class="link-btn small" data-unlink="${mine.link_id}" data-text="${esc(`Dich selbst von ${c.name} lösen? Du kannst das Kind dann nicht mehr buchen.`)}">Verknüpfung lösen</button>` : ''}</div>`;
+}
+
+function bindChildParents() {
+  $app.querySelectorAll('[data-unlink]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(b.dataset.text)) return;
+    try { await api(`/child-links/${b.dataset.unlink}`, { method: 'DELETE' }); await refreshMe(); toast('Verknüpfung entfernt.'); viewProfile(); } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-invitechild]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const inv = await api(`/children/${b.dataset.invitechild}/invite`, { method: 'POST' });
+      const url = `${location.origin}${location.pathname}#/kind?code=${inv.token}`;
+      const text = `Hallo! Mit diesem Link verknüpfst du dein Elterntaxi-Konto mit ${b.dataset.name}. Dann können wir beide buchen und austragen:`;
+      const box = b.closest('details').querySelector('[data-invitebox]');
+      box.innerHTML = `<div class="copy-row"><input value="${esc(url)}" readonly aria-label="Einladungslink"><button class="btn secondary" type="button" data-copy>Kopieren</button></div>
+        <div class="form-actions"><a class="btn wa small" href="https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}" target="_blank" rel="noopener">${icon('note')}Per WhatsApp schicken</a>
+          ${navigator.share ? `<button class="btn ghost small" type="button" data-share>${icon('share')}Teilen …</button>` : ''}</div>
+        <p class="small muted">Gilt einmal und bis ${esc(new Date(inv.expires_at).toLocaleDateString('de-DE'))}. Schick ihn nur direkt an diese Person.</p>`;
+      box.querySelector('[data-copy]').addEventListener('click', () => copyText(url, box.querySelector('input')));
+      const sh = box.querySelector('[data-share]');
+      if (sh) sh.addEventListener('click', () => navigator.share({ text, url }).catch(() => {}));
+      b.textContent = 'Neuen Link erstellen';
+    } catch (e) { toast(e.message); }
+    b.disabled = false;
+  }));
+}
+
+// Der Einladungscode übersteht Registrierung und E-Mail-Bestätigung im Browser-Speicher
+const INVITE_KEY = 'elterntaxi-kind-einladung';
+let inviteCode = null;
+function savedInvite() {
+  try { return inviteCode || localStorage.getItem(INVITE_KEY); } catch (e) { return inviteCode; }
+}
+function saveInvite(code) {
+  inviteCode = code;
+  try { if (code) localStorage.setItem(INVITE_KEY, code); else localStorage.removeItem(INVITE_KEY); } catch (e) { /* kein Speicher */ }
+}
+
+async function viewChildInvite() {
+  const raw = new URLSearchParams(location.hash.split('?')[1] || '').get('code') || '';
+  const code = /^[0-9a-f]{64}$/.test(raw) ? raw : null;
+  const page = (html) => { $app.innerHTML = `${pageHead('Einladung zu einem Kind')}<div class="card" style="max-width:560px">${html}</div>`; };
+  if (!code) { saveInvite(null); page('<p>Der Link ist unvollständig. Bitte lass ihn dir noch einmal schicken.</p>'); return; }
+  if (!state.user) {
+    saveInvite(code);
+    page(`<p>Jemand möchte ein Kind im Elterntaxi mit deinem Konto verknüpfen, damit ihr es beide buchen und austragen könnt.</p>
+      <p class="muted small">Melde dich an oder registriere dich. Danach geht es hier weiter.</p>
+      <div class="form-actions"><a class="btn" href="#/">${icon('login')}Anmelden</a><a class="btn secondary" href="#/registrieren">${icon('userPlus')}Registrieren</a></div>`);
+    return;
+  }
+  saveInvite(null); // Nur einmal hierher leiten, auch wenn der Link nicht mehr gilt
+  let inv;
+  try { inv = await api('/child-invite/info', { method: 'POST', body: { code } }); } catch (e) { page(`<p>${esc(e.message)}</p>`); return; }
+  if (inv.own) { page(`<p>Das ist dein eigener Link für ${esc(inv.child)}. Schick ihn dem anderen Elternteil.</p><p><a href="#/profil">Zum Profil</a></p>`); return; }
+  page(`<p><strong>${esc(inv.invited_by)}</strong> lädt dich ein, <strong>${esc(inv.child)}</strong> mit deinem Konto zu verknüpfen.</p>
+    <p>Danach prüfen zwei Admins die Verknüpfung. Sobald sie freigegeben ist, könnt ihr ${esc(inv.child)} beide buchen und austragen und bekommt beide die Nachrichten.</p>
+    <p class="muted small">Hast du ${esc(inv.child)} schon selbst angelegt? Dann bitte einen Admin, den doppelten Eintrag zu deaktivieren.</p>
+    <form id="accept"><p class="error" role="alert"></p><div class="form-actions"><button class="btn" type="submit">Annehmen</button><a class="btn ghost" href="#/">Nicht jetzt</a></div></form>`);
+  bindForm(document.getElementById('accept'), async () => {
+    await api('/child-invite/accept', { method: 'POST', body: { code } });
+    toast('Angenommen. Jetzt prüfen zwei Admins die Verknüpfung.');
+    location.hash = '#/profil';
+  });
 }
 
 // ---------- Start ----------

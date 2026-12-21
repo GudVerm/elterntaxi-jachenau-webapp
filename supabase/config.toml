@@ -4,3 +4,6 @@ verify_jwt = false
 
 [functions.send-notifications]
 verify_jwt = false
+
+[functions.calendar]
+verify_jwt = false
