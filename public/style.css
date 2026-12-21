@@ -76,7 +76,7 @@ h3 { font-size: 1rem; font-weight: 700; margin: 0 0 .5rem; }
 
 /* Untere Tab-Leiste (nur Handy) */
 #tabbar { display: none; }
-@media (max-width: 1319px) { #nav .primary .icon { display: none; } #nav a, #nav button { padding-inline: .55rem; } }
+@media (max-width: 1359px) { #nav .primary .icon { display: none; } #nav a, #nav button { padding-inline: .55rem; } }
 @media (max-width: 1099px) { #nav .extra .label { display: none; } }
 @media (max-width: 899px) {
   body.has-tabbar .page-head .btn { display: none; }
