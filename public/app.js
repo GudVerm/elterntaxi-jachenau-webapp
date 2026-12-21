@@ -46,6 +46,10 @@ const ICONS = {
   key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
   baby: '<path d="M9 12h.01M15 12h.01M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M19 6.3a9 9 0 0 1 1.8 3.9 2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/>',
   alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4M12 17h.01"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
   edit: '<path d="M12 20h9"/><path d="M16.4 3.6a2 2 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
 };
 const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -314,7 +318,7 @@ function rideCard(r, kids) {
         <div class="actions"><button class="btn" type="submit">Platz buchen</button>
           ${r.i_booked ? '<span class="badge active">Du hast hier schon gebucht</span>' : ''}</div>
       </form>`;
-  return `<article class="card ride">${rideBody(r, seats)}<div class="ride-foot">${foot}</div></article>`;
+  return `<article class="card ride">${rideBody(r, seats, seriesMeta(r))}<div class="ride-foot">${foot}</div></article>`;
 }
 
 // ---------- Fahrt anbieten ----------
@@ -323,15 +327,30 @@ function localInputValue(d) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+const WEEKDAYS = [[1, 'Mo'], [2, 'Di'], [3, 'Mi'], [4, 'Do'], [5, 'Fr'], [6, 'Sa'], [7, 'So']];
+const weekdayText = (days) => {
+  const d = [...days].sort();
+  if (d.join() === '1,2,3,4,5') return 'Mo–Fr';
+  if (d.length === 7) return 'täglich';
+  return d.map((n) => WEEKDAYS[n - 1][1]).join(', ');
+};
+const dateInputValue = (d) => localInputValue(d).slice(0, 10);
+let offerMode = 'once';
+
 function viewOffer() {
   if (state.user.status !== 'active' || !state.user.is_driver) {
     $app.innerHTML = `${pageHead('Fahrt anbieten')}${pendingNotice() || '<div class="card">Dein Konto ist nicht als Elterntaxi freigegeben.</div>'}`;
     return;
   }
   const soon = new Date(Date.now() + 30 * 60e3);
+  const series = offerMode === 'series';
   $app.innerHTML = `
     ${pageHead('Fahrt anbieten', 'In einer Minute eingestellt – andere Eltern sehen sie sofort.')}
     <form class="card" id="offer" style="max-width:640px">
+      <div class="tabs" role="tablist" aria-label="Art der Fahrt">
+        <button type="button" role="tab" data-mode="once" aria-selected="${!series}" class="${series ? '' : 'active'}">Einmalig</button>
+        <button type="button" role="tab" data-mode="series" aria-selected="${series}" class="${series ? 'active' : ''}">Regelmäßig</button>
+      </div>
       <h2>Strecke</h2>
       <div class="route-pick">
         <div class="fields">
@@ -341,18 +360,28 @@ function viewOffer() {
         <button class="icon-btn" type="button" id="swap" title="Richtung tauschen" aria-label="Richtung tauschen">${icon('swap')}</button>
       </div>
       <h2>Wann & wie viele?</h2>
+      ${series ? `
+      <fieldset><legend class="small muted">An welchen Tagen?</legend>
+        <div class="chips weekdays">${WEEKDAYS.map(([n, t]) => `<label class="chip"><input type="checkbox" name="wd_${n}"${n <= 5 ? ' checked' : ''}><span>${t}</span></label>`).join('')}</div>
+      </fieldset>
       <div class="grid two">
-        <label>Abfahrt<input type="datetime-local" name="depart_at" value="${localInputValue(soon)}" required></label>
-        <label>Freie Plätze
-          <div class="stepper"><button class="icon-btn" type="button" data-step="-1" aria-label="Ein Platz weniger">−</button>
-            <input type="number" name="seats" min="1" max="8" value="3" inputmode="numeric" required>
-            <button class="icon-btn" type="button" data-step="1" aria-label="Ein Platz mehr">+</button></div></label>
+        <label>Abfahrt um<input type="time" name="depart_time" value="07:15" required></label>
+        ${seatStepper()}
+        <label>Ab<input type="date" name="starts_on" value="${dateInputValue(new Date())}" required></label>
+        <label>Bis <span class="hint">optional</span><input type="date" name="ends_on"></label>
       </div>
+      <label class="check"><input type="checkbox" name="skip_holidays" checked> <span>In den Schulferien und an Feiertagen (Bayern) nicht fahren</span></label>
+      <p class="muted small">Die einzelnen Fahrten erscheinen jeweils 14 Tage im Voraus in der Übersicht. Einzelne Tage kannst du unter „Meine Fahrten“ absagen.</p>`
+    : `<div class="grid two">
+        <label>Abfahrt<input type="datetime-local" name="depart_at" value="${localInputValue(soon)}" required></label>
+        ${seatStepper()}
+      </div>`}
       <label>Hinweis <span class="hint">optional</span><input name="note" maxlength="300" placeholder="z. B. Kindersitz vorhanden, Treffpunkt am Wartehäuschen"></label>
       <p class="error" role="alert"></p>
-      <div class="form-actions"><button class="btn" type="submit">Fahrt einstellen</button></div>
+      <div class="form-actions"><button class="btn" type="submit">${series ? 'Regelmäßige Fahrt einstellen' : 'Fahrt einstellen'}</button></div>
     </form>`;
   const f = document.getElementById('offer');
+  f.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { offerMode = b.dataset.mode; viewOffer(); }));
   document.getElementById('swap').addEventListener('click', () => {
     const a = f.from_stop.value; f.from_stop.value = f.to_stop.value; f.to_stop.value = a;
   });
@@ -360,10 +389,24 @@ function viewOffer() {
     f.seats.value = Math.min(8, Math.max(1, Number(f.seats.value || 0) + Number(b.dataset.step)));
   }));
   bindForm(f, async (d) => {
-    await api('/rides', { method: 'POST', body: { ...d, seats: Number(d.seats), depart_at: new Date(d.depart_at).toISOString() } });
-    toast('Fahrt eingestellt.');
+    if (series) {
+      const weekdays = WEEKDAYS.map(([n]) => n).filter((n) => d[`wd_${n}`]);
+      const res = await api('/series', { method: 'POST', body: { from_stop: d.from_stop, to_stop: d.to_stop, depart_time: d.depart_time,
+        weekdays, seats: Number(d.seats), note: d.note, skip_holidays: !!d.skip_holidays, starts_on: d.starts_on, ends_on: d.ends_on } });
+      toast(`Regelmäßige Fahrt eingestellt – ${res.rides_created} ${res.rides_created === 1 ? 'Termin ist' : 'Termine sind'} schon buchbar.`);
+    } else {
+      await api('/rides', { method: 'POST', body: { ...d, seats: Number(d.seats), depart_at: new Date(d.depart_at).toISOString() } });
+      toast('Fahrt eingestellt.');
+    }
     location.hash = '#/meine';
   });
+}
+
+function seatStepper() {
+  return `<label>Freie Plätze
+    <div class="stepper"><button class="icon-btn" type="button" data-step="-1" aria-label="Ein Platz weniger">−</button>
+      <input type="number" name="seats" min="1" max="8" value="3" inputmode="numeric" required>
+      <button class="icon-btn" type="button" data-step="1" aria-label="Ein Platz mehr">+</button></div></label>`;
 }
 
 // Hinweise und Notfallkontakt eines Kindes (nur für Eltern und den jeweiligen Fahrer)
@@ -377,17 +420,41 @@ function childInfo(c) {
   return parts.length ? `<div class="child-info">${parts.join('')}</div>` : '';
 }
 
+const seriesMeta = (r) => (r.series_id ? `<span class="badge">${icon('repeat')}regelmäßig</span>` : '');
+
+function seriesCard(x) {
+  const until = x.ends_on ? ` · bis ${new Date(x.ends_on).toLocaleDateString('de-DE')}` : '';
+  const dates = x.upcoming.map((r) => {
+    const label = shortDay(r.depart_at);
+    const info = r.status === 'cancelled' ? 'fällt aus' : r.booked ? `${r.booked} gebucht` : 'frei';
+    return r.status === 'open'
+      ? `<button type="button" class="date-chip${r.booked ? ' booked' : ''}" data-skip="${r.id}" data-label="${esc(label)}" title="Diesen Termin absagen">
+          <strong>${esc(label)}</strong><small>${esc(info)}</small></button>`
+      : `<span class="date-chip off"><strong>${esc(label)}</strong><small>${esc(info)}</small></span>`;
+  }).join('');
+  return `<article class="card ride">
+    ${rideBody({ ...x, depart_at: `2000-01-01T${x.depart_time}`, driver_name: '' },
+      `<div class="seats"><strong>${x.seats} Plätze</strong><small>pro Fahrt</small></div>`,
+      `<span>${icon('repeat')}${esc(weekdayText(x.weekdays))}${esc(until)}</span>${x.skip_holidays ? `<span>${icon('sun')}nicht in den Ferien</span>` : ''}`)}
+    <div class="ride-foot">
+      <p class="small muted">Nächste Termine – antippen, um einen Tag abzusagen:</p>
+      <div class="date-chips">${dates || '<span class="small muted">In den nächsten 14 Tagen keine Termine (Ferien?).</span>'}</div>
+      <div class="form-actions"><button class="btn danger small" data-endseries="${x.id}">${icon('ban')}Regelmäßige Fahrt beenden</button></div>
+    </div></article>`;
+}
+
 // ---------- Meine Fahrten ----------
 async function viewMine() {
   if (state.user.status !== 'active') { $app.innerHTML = `${pageHead('Meine Fahrten')}${pendingNotice()}`; return; }
-  const my = await api('/my');
+  const [my, series] = await Promise.all([api('/my'), state.user.is_driver ? api('/series') : []]);
   const dayMeta = (iso) => `<span>${icon('calendar')}${esc(shortDay(iso))}</span>`;
   $app.innerHTML = `
     ${pageHead('Meine Fahrten')}
+    ${series.length ? `<h2 class="section-label">${icon('repeat')}Regelmäßige Fahrten</h2>${series.map(seriesCard).join('')}` : ''}
     <h2 class="section-label">${icon('steering')}Ich fahre</h2>
     ${my.driving.length ? my.driving.map((r) => `<article class="card ride">
       ${rideBody({ ...r, driver_name: '' }, `<div class="seats">${seatDots(r.seats - r.booked, r.seats)}<strong>${r.seats - r.booked} frei</strong><small>${r.booked} von ${r.seats} belegt</small></div>`,
-        dayMeta(r.depart_at) + (r.status === 'cancelled' ? badge('cancelled') : ''))}
+        dayMeta(r.depart_at) + seriesMeta(r) + (r.status === 'cancelled' ? badge('cancelled') : ''))}
       <div class="ride-foot">
         ${r.passengers.length ? `<ul class="people">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
           <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) : ''}</div>
@@ -408,6 +475,14 @@ async function viewMine() {
   $app.querySelectorAll('[data-unbook]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Buchung wirklich stornieren?')) return;
     try { await api(`/bookings/${b.dataset.unbook}`, { method: 'DELETE' }); toast('Buchung storniert.'); viewMine(); } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`Fahrt am ${b.dataset.label} absagen?`)) return;
+    try { await api(`/rides/${b.dataset.skip}/cancel`, { method: 'POST', body: {} }); toast('Termin abgesagt.'); viewMine(); } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-endseries]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Regelmäßige Fahrt beenden? Alle kommenden Termine werden abgesagt.')) return;
+    try { await api(`/series/${b.dataset.endseries}/end`, { method: 'POST' }); toast('Regelmäßige Fahrt beendet.'); viewMine(); } catch (e) { toast(e.message); }
   }));
   $app.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Fahrt wirklich absagen? Bitte informiere die eingebuchten Eltern telefonisch.')) return;
@@ -527,7 +602,7 @@ function viewProfile() {
 let adminTab = 'offen';
 async function viewAdmin() {
   if (state.user.role !== 'admin') { location.hash = '#/'; return; }
-  const o = await api('/admin/overview');
+  const [o, holidays] = await Promise.all([api('/admin/overview'), adminTab === 'ferien' ? api('/holidays') : []]);
   const pendU = o.users.filter((u) => u.status === 'pending');
   const pendC = o.children.filter((c) => c.status === 'pending');
   const parents = o.users.filter((u) => u.status !== 'rejected' && u.status !== 'disabled');
@@ -582,11 +657,30 @@ async function viewAdmin() {
         </div>
         <p class="error" role="alert"></p><div class="form-actions"><button class="btn" type="submit">Anlegen (1. Freigabe)</button></div></form>
       <h2>Alle Kinder <span class="muted">(${o.children.length})</span></h2>${o.children.map(childCard).join('')}`,
+    ferien: () => {
+      const d = (x) => new Date(x).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+      return `<div class="notice">${icon('sun')}<div><strong>Ferienkalender Bayern</strong>
+        <p>An diesen Tagen fallen regelmäßige Fahrten automatisch aus (wenn der Fahrer das so eingestellt hat).
+        Bitte bei neuen Schuljahren die Termine vom Kultusministerium prüfen und ergänzen.</p></div></div>
+      <form class="card" id="newholiday"><h2>Ferien oder freien Tag eintragen</h2>
+        <div class="grid two">
+          <label>Bezeichnung<input name="name" required placeholder="z. B. Herbstferien, Schulfrei"></label>
+          <span></span>
+          <label>Von<input type="date" name="start_date" required></label>
+          <label>Bis <span class="hint">leer = nur ein Tag</span><input type="date" name="end_date"></label>
+        </div>
+        <p class="error" role="alert"></p><div class="form-actions"><button class="btn" type="submit">${icon('plus')}Eintragen</button></div></form>
+      <h2>Kommende Ferien & Feiertage <span class="muted">(${holidays.length})</span></h2>
+      <div class="card"><ul class="holiday-list people">${holidays.map((h) => `<li><div class="who"><strong>${esc(h.name)}</strong>
+        <span>${esc(d(h.start_date))}${h.end_date !== h.start_date ? ` – ${esc(d(h.end_date))}` : ''}</span></div>
+        <button class="icon-btn danger" data-delholiday="${h.id}" aria-label="${esc(h.name)} löschen" title="Löschen">${icon('x')}</button></li>`).join('')
+        || '<li class="muted">Keine Einträge.</li>'}</ul></div>`;
+    },
   };
 
   const open = pendU.length + pendC.length;
   $app.innerHTML = `${pageHead('Admin-Bereich')}
-    <div class="tabs" role="tablist">${[['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder']]
+    <div class="tabs" role="tablist">${[['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder'], ['ferien', 'Ferien']]
       .map(([k, t]) => `<button role="tab" aria-selected="${k === adminTab}" data-tab="${k}" class="${k === adminTab ? 'active' : ''}">${t}</button>`).join('')}</div>
     <div id="tab" role="tabpanel">${tabs[adminTab]()}</div>`;
 
@@ -607,6 +701,16 @@ async function viewAdmin() {
   if (nu) bindForm(nu, async (d) => {
     await api('/admin/users', { method: 'POST', body: { ...d, is_driver: !!d.is_driver } });
     toast('Angelegt. Ein zweiter Admin muss noch freigeben.');
+    viewAdmin();
+  });
+  $app.querySelectorAll('[data-delholiday]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Eintrag löschen?')) return;
+    try { await api(`/admin/holidays/${b.dataset.delholiday}`, { method: 'DELETE' }); toast('Gelöscht.'); viewAdmin(); } catch (e) { toast(e.message); }
+  }));
+  const nh = document.getElementById('newholiday');
+  if (nh) bindForm(nh, async (d) => {
+    await api('/admin/holidays', { method: 'POST', body: d });
+    toast('Eingetragen.');
     viewAdmin();
   });
   const nc = document.getElementById('newchild');

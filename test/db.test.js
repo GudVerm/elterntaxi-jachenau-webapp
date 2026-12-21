@@ -171,6 +171,39 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     await driver('cancel_ride', { p_ride_id: rideId });
     assert.equal((await parent('list_rides')).length, 0);
 
+    // Wiederkehrende Fahrten: alle Wochentage 12:00, mit und ohne Ferien
+    const all7 = [1, 2, 3, 4, 5, 6, 7];
+    await rejects(driver('create_series', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_time: '12:00', p_weekdays: [], p_seats: 2 }), /Wochentag/);
+    await rejects(parent('create_series', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_time: '12:00', p_weekdays: all7, p_seats: 2 }), /Elterntaxis/);
+    const sA = await driver('create_series', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_time: '12:00',
+      p_weekdays: all7, p_seats: 2, p_skip_holidays: false });
+    assert.ok(sA.rides_created >= 14 && sA.rides_created <= 15, `rides_created=${sA.rides_created}`);
+    await a1('admin_add_holiday', { p_name: 'Testferien', p_start: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10) });
+    await rejects(driver('admin_add_holiday', { p_name: 'x', p_start: '2030-01-01' }), /Nur für Admins/);
+    const { rows: [{ n: holidayDays }] } = await pg.query(`SELECT count(*)::int n FROM public.rides r
+      WHERE r.series_id = $1 AND public._holiday((r.depart_at AT TIME ZONE 'Europe/Berlin')::date) IS NOT NULL`, [sA.id]);
+    assert.ok(holidayDays >= 1);
+    const sB = await driver('create_series', { p_from_stop: 'orth', p_to_stop: 'laich', p_depart_time: '13:00', p_weekdays: all7, p_seats: 2 });
+    assert.equal(sB.rides_created, sA.rides_created - holidayDays);
+    // erneutes Laden legt nichts doppelt an
+    await parent('list_rides'); await driver('my_rides');
+    const series = await driver('my_series');
+    assert.equal(series.length, 2);
+    assert.equal(series.find((x) => x.id === sA.id).upcoming.length, sA.rides_created);
+    assert.ok((await parent('list_rides')).some((x) => x.series_id === sB.id));
+    // einzelnen Termin absagen, dann Serie beenden
+    const first = series.find((x) => x.id === sB.id).upcoming[0];
+    await driver('cancel_ride', { p_ride_id: first.id });
+    await parent('list_rides');
+    assert.equal((await driver('my_series')).find((x) => x.id === sB.id).upcoming[0].status, 'cancelled');
+    await rejects(parent('end_series', { p_series_id: sA.id }), /Nur der Fahrer/);
+    r = await driver('end_series', { p_series_id: sA.id });
+    assert.equal(r.cancelled, sA.rides_created);
+    await driver('end_series', { p_series_id: sB.id });
+    assert.equal((await driver('my_series')).length, 0);
+    assert.ok(!(await parent('list_rides')).some((x) => x.series_id));
+    assert.ok((await parent('holidays')).some((h) => h.name === 'Testferien'));
+
     // Ablehnung durch einen Admin reicht
     r = await a2('admin_decide', { p_type: 'child', p_id: String(tom.id), p_decision: 'reject', p_comment: 'unklar' });
     assert.equal(r.status, 'rejected');
