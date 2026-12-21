@@ -38,6 +38,10 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
   Regen, Nässe mit Frost (Glättegefahr) und Temperaturen um den Gefrierpunkt. Daten von Open-Meteo, ohne Schlüssel und ohne Kontodaten.
 - **Danke sagen**: Nach der Fahrt können Mitfahrer dem Fahrer einmal Danke sagen, auf Wunsch mit ein paar Worten. Nur der Fahrer
   sieht das (Nachricht und Zähler unter „Meine Fahrten“). Bewusst keine Sterne oder öffentlichen Noten.
+- **Admin-Übersicht**: offene Freigaben, aktive Nutzer (Fahrt oder Buchung in den letzten 30 Tagen oder demnächst), Elterntaxis,
+  Kinder und Fahrten pro Woche (letzte 12 Wochen; eine Fahrt zählt ab einem Mitfahrer).
+- **Fahrten-Export**: Admins laden die Fahrten eines Zeitraums als CSV-Datei für Excel herunter – ohne Namen, Kontaktdaten,
+  Hinweise oder Absagegründe. Löscht jemand sein Konto, verschwinden auch dessen Fahrten aus Übersicht und Export.
 - **Eltern einladen**: Seite `#/einladen` mit Link, WhatsApp-Vorlage, QR-Code und druckbarem Aushang. Der Link führt direkt zur
   Registrierung; die Freigabe durch zwei Admins bleibt.
 - **Datenschutz**: Datenschutzerklärung und Impressum (`#/datenschutz`, `#/impressum`), Einwilligung bei der Registrierung

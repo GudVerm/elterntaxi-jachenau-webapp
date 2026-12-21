@@ -126,6 +126,8 @@ const ROUTES = [
   ['POST', /^\/requests\/(\d+)\/offer$/, (b, [id]) => rpc('offer_for_request', { p_request_id: Number(id),
     p_ride_id: b.ride_id ? Number(b.ride_id) : null, p_seats: b.seats ? Number(b.seats) : null, p_depart_at: b.depart_at || null })],
   ['GET', /^\/admin\/overview$/, () => rpc('admin_overview')],
+  ['GET', /^\/admin\/stats$/, () => rpc('admin_stats')],
+  ['POST', /^\/admin\/export$/, (b) => rpc('admin_export_rides', { p_from: b.from || null, p_to: b.to || null })],
   ['POST', /^\/admin\/users$/, async (b) => {
     const { data, error } = await sb.functions.invoke('admin-create-user', { body: b });
     if (error) {

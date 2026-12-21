@@ -49,6 +49,7 @@ const ICONS = {
   repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   qr: '<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3M21 21v.01M12 7v3a2 2 0 0 1-2 2H7M3 12h.01M12 3h.01M12 16v.01M16 12h1M21 12v.01M12 21v-1"/>',
@@ -822,11 +823,98 @@ function viewProfile() {
   });
 }
 
+// ---------- Admin: Übersicht und Export ----------
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const shortDate = (d) => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+// 'YYYY-MM-DD' als lokales Datum (new Date('…') wäre Mitternacht UTC)
+const localDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+
+// Obergrenze der Achse: gerade Zahl, damit auch die halbe Höhe eine ganze Zahl ist
+function axisMax(n) {
+  const step = [2, 4, 6, 8, 10, 12, 16, 20, 30, 40, 60, 80, 100].find((s) => s >= n);
+  return step || Math.ceil(n / 50) * 50;
+}
+
+function weekChart(weeks) {
+  const max = axisMax(Math.max(...weeks.map((w) => w.rides)));
+  const rows = weeks.map((w, i) => {
+    const start = localDay(w.week);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+    return { ...w, start, label: `${shortDate(start)} – ${shortDate(end)}`, now: i === weeks.length - 1 };
+  });
+  const seats = (w) => plural(w.seats, 'Platz', 'Plätze');
+  return `<div class="weeks" role="group" aria-label="Fahrten pro Woche">
+      <div class="weeks-axis" aria-hidden="true"><span>${max}</span><span>${max / 2}</span><span>0</span></div>
+      <div class="weeks-plot">${rows.map((w) => `<div class="week${w.now ? ' now' : ''}" tabindex="0" role="img"
+          aria-label="${w.label}: ${plural(w.rides, 'Fahrt', 'Fahrten')}, ${seats(w)} belegt">
+          <div class="week-col"><i style="height:${(w.rides / max) * 100}%">${w.now ? `<b>${w.rides}</b>` : ''}</i></div>
+          <span class="week-label">${w.now ? 'jetzt' : shortDate(w.start)}</span>
+          <div class="week-tip"><strong>${plural(w.rides, 'Fahrt', 'Fahrten')}</strong>${seats(w)} belegt<br>${w.label}</div></div>`).join('')}</div>
+    </div>
+    <details class="weeks-table"><summary>Als Tabelle zeigen</summary><div class="table-scroll"><table>
+      <thead><tr><th>Woche</th><th>Fahrten</th><th>Mitfahrer</th><th>Leer</th><th>Abgesagt</th></tr></thead>
+      <tbody>${rows.slice().reverse().map((w) => `<tr><td>${w.label}</td><td>${w.rides}</td><td>${w.seats}</td><td>${w.empty}</td><td>${w.cancelled}</td></tr>`).join('')}</tbody>
+    </table></div></details>`;
+}
+
+function adminDashboard(o, s, pendU, pendC) {
+  const open = [...pendU, ...pendC];
+  const mine = open.filter((e) => e.can_decide).length;
+  const tile = (label, value, sub, extra = '') => `<div class="card tile"><span class="tile-label">${label}</span><strong>${value}</strong><span class="muted small">${sub}</span>${extra}</div>`;
+  const now = new Date();
+  // Voreinstellung: laufendes Schuljahr (ab 1. September) bis heute
+  const from = new Date(now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1, 8, 1);
+  return `<div class="tiles">
+      ${tile('Offene Freigaben', open.length, open.length ? `${plural(pendU.length, 'Elternteil', 'Eltern')}, ${plural(pendC.length, 'Kind', 'Kinder')}` : 'Alles erledigt',
+    open.length ? `<button class="btn small${mine ? '' : ' secondary'}" data-tab="offen">${mine ? `${mine} für dich` : 'Ansehen'}</button>` : '')}
+      ${tile('Aktive Nutzer', s.users_recent, `von ${s.users_active} Freigegebenen, letzte 30 Tage und geplant`)}
+      ${tile('Elterntaxis', s.drivers_active, 'dürfen Fahrten anbieten')}
+      ${tile('Kinder', s.children_active, 'freigegeben')}
+    </div>
+    <div class="card"><h2>Fahrten pro Woche</h2>
+      <p class="muted small">Fahrten mit mindestens einem Mitfahrer, letzte 12 Wochen. In der laufenden Woche zählen geplante Fahrten mit.</p>
+      ${weekChart(s.weeks)}</div>
+    <form class="card" id="export"><h2>Fahrten als Tabelle herunterladen</h2>
+      <p class="muted small">CSV-Datei für Excel, z. B. für Elternbeirat oder Gemeinde. Enthält Datum, Uhrzeit, Strecke, Plätze und Anzahl der Mitfahrer,
+        aber keine Namen, Telefonnummern oder Hinweise. Weil sich im Dorf viele kennen, gib die Datei trotzdem nur gezielt weiter.</p>
+      <div class="grid two">
+        <label>Von<input type="date" name="from" required value="${isoDay(from)}"></label>
+        <label>Bis<input type="date" name="to" required value="${isoDay(now)}"></label>
+      </div>
+      <p class="error" role="alert"></p><div class="form-actions"><button class="btn" type="submit">${icon('download')}Herunterladen</button></div></form>`;
+}
+
+const WEEKDAY_NAMES = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+// Semikolon, BOM und CRLF: so öffnet das deutsche Excel die Datei ohne Nachfragen richtig
+function ridesCsv(rows) {
+  const cell = (v) => (/[";\r\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const lines = [['Datum', 'Wochentag', 'Abfahrt', 'Von', 'Nach', 'Regelmäßig', 'Angebotene Plätze', 'Kinder', 'Erwachsene', 'Status'],
+    ...rows.map((r) => [r.date, WEEKDAY_NAMES[r.weekday - 1], r.time, r.from, r.to, r.regular ? 'ja' : 'nein', r.seats, r.children, r.adults, r.status])];
+  return `\uFEFF${lines.map((l) => l.map(cell).join(';')).join('\r\n')}\r\n`;
+}
+
+async function saveFile(name, text, type) {
+  const file = new File([text], name, { type });
+  // iPhone: Teilen-Menü („In Dateien sichern“, Mail …), weil Downloads in installierten Web-Apps dort unzuverlässig sind
+  if (isIOS() && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+
 // ---------- Admin ----------
-let adminTab = 'offen';
+let adminTab = 'uebersicht';
 async function viewAdmin() {
   if (state.user.role !== 'admin') { location.hash = '#/'; return; }
-  const [o, holidays] = await Promise.all([api('/admin/overview'), adminTab === 'ferien' ? api('/holidays') : []]);
+  const [o, holidays, stats] = await Promise.all([api('/admin/overview'), adminTab === 'ferien' ? api('/holidays') : [],
+    adminTab === 'uebersicht' ? api('/admin/stats') : null]);
   const pendU = o.users.filter((u) => u.status === 'pending');
   const pendC = o.children.filter((c) => c.status === 'pending');
   const parents = o.users.filter((u) => u.status !== 'rejected' && u.status !== 'disabled');
@@ -855,6 +943,7 @@ async function viewAdmin() {
     ${approvals(c.approvals)}${actions('child', c)}</div>`;
 
   const tabs = {
+    uebersicht: () => adminDashboard(o, stats, pendU, pendC),
     offen: () => `<div class="notice">${icon('shield')}<div><strong>Vier-Augen-Prinzip</strong>
         <p>Jeder Eintrag braucht die Freigabe von ${o.required} verschiedenen Admins. Wer einen Eintrag anlegt, gibt automatisch die erste Freigabe.
         Eigene Einträge (oder die eigener Kinder) kann man nicht freigeben.</p></div></div>
@@ -904,7 +993,7 @@ async function viewAdmin() {
 
   const open = pendU.length + pendC.length;
   $app.innerHTML = `${pageHead('Admin-Bereich', '', `<a class="btn secondary" href="#/einladen">${icon('qr')}Eltern einladen</a>`)}
-    <div class="tabs" role="tablist">${[['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder'], ['ferien', 'Ferien']]
+    <div class="tabs" role="tablist">${[['uebersicht', 'Übersicht'], ['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder'], ['ferien', 'Ferien']]
       .map(([k, t]) => `<button role="tab" aria-selected="${k === adminTab}" data-tab="${k}" class="${k === adminTab ? 'active' : ''}">${t}</button>`).join('')}</div>
     <div id="tab" role="tabpanel">${tabs[adminTab]()}</div>`;
 
@@ -921,6 +1010,14 @@ async function viewAdmin() {
       viewAdmin();
     } catch (e) { toast(e.message); }
   }));
+  const ex = document.getElementById('export');
+  if (ex) bindForm(ex, async (d) => {
+    const rows = await api('/admin/export', { method: 'POST', body: d });
+    if (!rows.length) throw new Error('In diesem Zeitraum gibt es keine Fahrten.');
+    if (await saveFile(`elterntaxi-fahrten_${d.from}_bis_${d.to}.csv`, ridesCsv(rows), 'text/csv')) {
+      toast(`${plural(rows.length, 'Fahrt', 'Fahrten')} in der Datei.`);
+    }
+  });
   const nu = document.getElementById('newuser');
   if (nu) bindForm(nu, async (d) => {
     await api('/admin/users', { method: 'POST', body: { ...d, is_driver: !!d.is_driver } });
@@ -1201,10 +1298,12 @@ function viewPrivacy() {
         <li><strong>Der Fahrer</strong> sieht bei seinen Fahrten Namen und Telefonnummer der Eltern sowie die Namen, Hinweise und den
           Notfallkontakt der eingebuchten Kinder.</li>
         <li><strong>Wer mitfährt</strong>, sieht Name und Telefonnummer des Fahrers.</li>
+        <li><strong>Elternbeirat oder Gemeinde</strong> können von den Admins eine Fahrtenliste bekommen. Sie enthält nur Datum, Uhrzeit,
+          Strecke, Plätze und die Anzahl der Mitfahrer, keine Namen, Kontaktdaten oder Hinweise.</li>
       </ul>
 
       <h2>5. Dienstleister</h2>
-      <p>Wir geben keine Daten an Dritte weiter. Für den Betrieb nutzen wir diese Dienstleister, die die Daten nur in unserem Auftrag verarbeiten:</p>
+      <p>Außer der Fahrtenliste ohne Namen (siehe 4.) geben wir keine Daten an Dritte weiter. Für den Betrieb nutzen wir diese Dienstleister, die die Daten nur in unserem Auftrag verarbeiten:</p>
       <ul>
         <li><strong>Supabase</strong> (Supabase Inc., USA): Datenbank und Anmeldung. Die Daten liegen auf Servern in Irland (EU).
           Vertrag zur Auftragsverarbeitung mit EU-Standardvertragsklauseln.</li>
