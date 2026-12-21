@@ -155,6 +155,18 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     const pb = await parent('my_rides');
     assert.equal(pb.booked[0].driver_phone, '+49 170 1111111');
 
+    // Abholbestätigung: nur der Fahrer, Eltern sehen den Stand
+    const bk = pb.booked[0].booking_id;
+    await rejects(parent('ride_checkin', { p_booking_id: bk, p_step: 'picked_up' }), /Nur der Fahrer/);
+    await driver('ride_checkin', { p_booking_id: bk, p_step: 'picked_up' });
+    let st = (await parent('my_rides')).booked[0];
+    assert.ok(st.picked_up_at && !st.arrived_at);
+    await driver('ride_checkin', { p_booking_id: bk, p_step: 'arrived' });
+    assert.ok((await driver('my_rides')).driving[0].passengers[0].arrived_at);
+    await driver('ride_checkin', { p_booking_id: bk, p_step: 'undo' });
+    st = (await parent('my_rides')).booked[0];
+    assert.ok(st.picked_up_at && !st.arrived_at);
+
     // Statistik: öffentlich nur Zahlen, Freigegebene sehen Vornamen
     const sGuest = await guest('stats');
     assert.deepEqual(sGuest, { rides: 1, seats: 1 });
@@ -168,8 +180,14 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
 
     // Fahrt absagen -> verschwindet
     await rejects(parent('cancel_ride', { p_ride_id: rideId }), /Nur der Fahrer/);
-    await driver('cancel_ride', { p_ride_id: rideId });
+    await parent('book_ride', { p_ride_id: rideId, p_child_ids: [lena.id] });
+    r = await driver('cancel_ride', { p_ride_id: rideId, p_reason: 'Auto in der Werkstatt' });
+    assert.equal(r.informed, 1);
     assert.equal((await parent('list_rides')).length, 0);
+    const cancelled = (await parent('my_rides')).booked.find((b) => b.ride_id === rideId);
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(cancelled.cancel_reason, 'Auto in der Werkstatt');
+    await rejects(driver('cancel_ride', { p_ride_id: rideId }), /bereits abgesagt/);
 
     // Wiederkehrende Fahrten: alle Wochentage 12:00, mit und ohne Ferien
     const all7 = [1, 2, 3, 4, 5, 6, 7];

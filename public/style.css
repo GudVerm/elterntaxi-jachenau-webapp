@@ -330,3 +330,14 @@ legend { font-weight: 650; font-size: .92rem; padding: 0; margin-bottom: .45rem;
 .holiday-list li { display: flex; align-items: center; gap: .75rem; padding: .5rem 0; border-top: 1px solid var(--line); }
 .holiday-list li:first-child { border-top: 0; }
 .holiday-list .who { flex: 1; }
+
+/* Absage & Abholbestätigung */
+.notice.cancel-note { background: var(--red-50); border-color: #f1c2bd; margin: .75rem 0 0; }
+.notice.cancel-note .icon { color: var(--red-600); }
+.checkin { display: inline-flex; align-items: center; gap: .3rem; margin-top: .35rem; padding: .15rem .55rem; border-radius: 999px;
+  font-size: .8rem; font-weight: 700; }
+.checkin .icon { width: 14px; height: 14px; }
+.checkin.on { background: var(--sun-100); color: var(--sun-800); }
+.checkin.done { background: var(--brand-100); color: var(--brand-900); }
+.checkin-btns { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
+.checkin-btns .btn .icon { width: 16px; height: 16px; }

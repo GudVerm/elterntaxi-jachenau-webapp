@@ -420,6 +420,22 @@ function childInfo(c) {
   return parts.length ? `<div class="child-info">${parts.join('')}</div>` : '';
 }
 
+// Abholbestätigung: Fahrer hakt ab, Eltern sehen den Stand
+function checkinState(b) {
+  if (b.arrived_at) return `<span class="checkin done">${icon('check')}Angekommen um ${esc(fmtClock(b.arrived_at))}</span>`;
+  if (b.picked_up_at) return `<span class="checkin on">${icon('car')}Eingestiegen um ${esc(fmtClock(b.picked_up_at))}</span>`;
+  return '';
+}
+function checkinButtons(p) {
+  const step = p.arrived_at ? 'done' : p.picked_up_at ? 'on' : 'none';
+  return `<div class="checkin-btns" role="group" aria-label="Abholbestätigung">
+    <button type="button" class="btn small ${step === 'none' ? '' : 'ghost'}" data-checkin="${step === 'none' ? 'picked_up' : 'undo'}" data-id="${p.id}"
+      ${step === 'done' ? 'disabled' : ''}>${icon(step === 'none' ? 'car' : 'check')}${step === 'none' ? 'Eingestiegen' : `Eingestiegen ${esc(fmtClock(p.picked_up_at))}`}</button>
+    <button type="button" class="btn small ${step === 'done' ? 'ghost' : 'secondary'}" data-checkin="${step === 'done' ? 'undo' : 'arrived'}" data-id="${p.id}">
+      ${icon('check')}${step === 'done' ? `Angekommen ${esc(fmtClock(p.arrived_at))}` : 'Angekommen'}</button>
+  </div>`;
+}
+
 const seriesMeta = (r) => (r.series_id ? `<span class="badge">${icon('repeat')}regelmäßig</span>` : '');
 
 function seriesCard(x) {
@@ -457,18 +473,22 @@ async function viewMine() {
         dayMeta(r.depart_at) + seriesMeta(r) + (r.status === 'cancelled' ? badge('cancelled') : ''))}
       <div class="ride-foot">
         ${r.passengers.length ? `<ul class="people">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
-          <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) : ''}</div>
+          <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) : ''}
+            ${r.checkin_open ? checkinButtons(p) : checkinState(p)}</div>
           <div class="acts"><a class="icon-btn" href="${telHref(p.parent_phone)}" aria-label="${esc(p.parent_name)} anrufen">${icon('phone')}</a>
           ${r.status === 'open' ? `<button class="icon-btn danger" data-unbook="${p.id}" aria-label="${esc(p.child_name || p.parent_name)} entfernen" title="Entfernen">${icon('x')}</button>` : ''}</div></li>`).join('')}</ul>`
           : '<p class="small muted">Noch niemand eingebucht.</p>'}
-        ${r.status === 'open' ? `<div class="form-actions"><button class="btn danger small" data-cancel="${r.id}">${icon('ban')}Fahrt absagen</button></div>` : ''}
+        ${r.status === 'open' ? `<div class="form-actions"><button class="btn danger small" data-cancel="${r.id}" data-booked="${r.booked}">${icon('ban')}Fahrt absagen</button></div>` : ''}
       </div></article>`).join('')
       : emptyState('steering', 'Keine anstehenden Fahrten', '', state.user.is_driver ? `<a class="btn secondary" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : '')}
     <h2 class="section-label">${icon('calendar')}Ich bin eingebucht</h2>
     ${my.booked.length ? my.booked.map((b) => `<article class="card ride">
-      ${rideBody(b, '', dayMeta(b.depart_at) + (b.status === 'cancelled' ? badge('cancelled') : ''))}
+      ${rideBody(b, '', dayMeta(b.depart_at) + seriesMeta(b) + (b.status === 'cancelled' ? badge('cancelled') : ''))}
+      ${b.status === 'cancelled' ? `<div class="notice cancel-note">${icon('ban')}<div><strong>Diese Fahrt wurde abgesagt.</strong>
+        <p>${b.cancel_reason ? `Grund: „${esc(b.cancel_reason)}“` : 'Bitte kläre mit dem Fahrer, wie dein Kind jetzt hinkommt.'}</p></div></div>` : ''}
       <div class="ride-foot"><ul class="people"><li>${avatar(b.child_name || state.user.name)}
-        <div class="who"><strong>${esc(b.child_name || 'ich selbst')}</strong><span>Fahrer/in: ${esc(b.driver_name)} · <span class="nowrap">${esc(b.driver_phone)}</span></span></div>
+        <div class="who"><strong>${esc(b.child_name || 'ich selbst')}</strong><span>Fahrer/in: ${esc(b.driver_name)} · <span class="nowrap">${esc(b.driver_phone)}</span></span>
+          ${checkinState(b)}</div>
         <div class="acts"><a class="icon-btn" href="${telHref(b.driver_phone)}" aria-label="${esc(b.driver_name)} anrufen">${icon('phone')}</a>
         ${b.status === 'open' ? `<button class="icon-btn danger" data-unbook="${b.booking_id}" aria-label="Buchung stornieren" title="Buchung stornieren">${icon('x')}</button>` : ''}</div></li></ul></div>
     </article>`).join('') : emptyState('calendar', 'Keine Buchungen', 'Freie Plätze findest du unter „Fahrten“.', `<a class="btn secondary" href="#/">${icon('car')}Fahrten ansehen</a>`)}`;
@@ -485,8 +505,15 @@ async function viewMine() {
     try { await api(`/series/${b.dataset.endseries}/end`, { method: 'POST' }); toast('Regelmäßige Fahrt beendet.'); viewMine(); } catch (e) { toast(e.message); }
   }));
   $app.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm('Fahrt wirklich absagen? Bitte informiere die eingebuchten Eltern telefonisch.')) return;
-    try { await api(`/rides/${b.dataset.cancel}/cancel`, { method: 'POST' }); toast('Fahrt abgesagt.'); viewMine(); } catch (e) { toast(e.message); }
+    const n = Number(b.dataset.booked);
+    const reason = prompt(n
+      ? `Fahrt absagen? ${n === 1 ? 'Die eingebuchte Familie wird' : `Die ${n} eingebuchten Familien werden`} informiert.\n\nGrund (optional):`
+      : 'Fahrt absagen?\n\nGrund (optional):', '');
+    if (reason === null) return;
+    try { await api(`/rides/${b.dataset.cancel}/cancel`, { method: 'POST', body: { reason } }); toast('Fahrt abgesagt.'); viewMine(); } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-checkin]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/bookings/${b.dataset.id}/checkin`, { method: 'POST', body: { step: b.dataset.checkin } }); viewMine(); } catch (e) { toast(e.message); }
   }));
 }
 
