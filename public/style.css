@@ -76,7 +76,8 @@ h3 { font-size: 1rem; font-weight: 700; margin: 0 0 .5rem; }
 
 /* Untere Tab-Leiste (nur Handy) */
 #tabbar { display: none; }
-@media (max-width: 1099px) { #nav .primary .icon { display: none; } #nav a, #nav button { padding-inline: .55rem; } }
+@media (max-width: 1319px) { #nav .primary .icon { display: none; } #nav a, #nav button { padding-inline: .55rem; } }
+@media (max-width: 1099px) { #nav .extra .label { display: none; } }
 @media (max-width: 899px) {
   body.has-tabbar .page-head .btn { display: none; }
   #nav .primary { display: none; }
@@ -293,6 +294,41 @@ legend { font-weight: 650; font-size: .92rem; padding: 0; margin-bottom: .45rem;
 .approval .pips i.ok { background: var(--brand-600); }
 .approval .pips i.no { background: var(--red-600); }
 .section-label { display: flex; align-items: center; gap: .5rem; }
+
+/* ---------- Admin-Übersicht ---------- */
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: .85rem; margin-bottom: .85rem; }
+@media (min-width: 860px) { .tiles { grid-template-columns: repeat(4, 1fr); } }
+.tile { display: flex; flex-direction: column; align-items: flex-start; margin: 0; }
+.tile-label { font-weight: 650; font-size: .92rem; }
+.tile > strong { font-size: 2rem; font-weight: 800; line-height: 1.2; letter-spacing: -.02em; }
+.tile .btn { margin-top: .6rem; }
+.weeks { --plot-h: 170px; display: flex; gap: .5rem; padding-top: 1.4rem; }
+.weeks-axis { display: flex; flex-direction: column; justify-content: space-between; height: var(--plot-h); text-align: right;
+  font-size: .75rem; line-height: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
+.weeks-axis span { height: 0; transform: translateY(-.5em); }
+.weeks-plot { flex: 1; min-width: 0; display: flex; background: linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat,
+  linear-gradient(var(--line), var(--line)) 0 calc(var(--plot-h) / 2) / 100% 1px no-repeat,
+  linear-gradient(var(--faint), var(--faint)) 0 var(--plot-h) / 100% 1px no-repeat; }
+.week { flex: 1; min-width: 0; position: relative; text-align: center; }
+.week-col { height: var(--plot-h); display: flex; align-items: flex-end; justify-content: center; }
+.week-col i { position: relative; width: min(24px, 70%); background: var(--brand-600); border-radius: 4px 4px 0 0; }
+.week-col b { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); font-style: normal; font-size: .85rem; color: var(--text); }
+.week:hover .week-col i, .week:focus-visible .week-col i { background: var(--brand-900); }
+.week-label { display: block; margin-top: .4rem; font-size: .75rem; color: var(--muted); white-space: nowrap; }
+.week.now .week-label { color: var(--text); font-weight: 700; }
+.week-tip { display: none; position: absolute; z-index: 5; left: 50%; bottom: calc(100% - 2.5rem); transform: translateX(-50%); padding: .5rem .7rem;
+  border-radius: 10px; background: var(--brand-900); color: #fff; font-size: .8rem; line-height: 1.4; white-space: nowrap; pointer-events: none; }
+.week-tip strong { display: block; font-size: .92rem; }
+.week:hover .week-tip, .week:focus-visible .week-tip { display: block; }
+.week:nth-child(-n+3) .week-tip { left: 0; transform: none; }
+.week:nth-last-child(-n+3) .week-tip { left: auto; right: 0; transform: none; }
+@media (max-width: 700px) { .week:nth-child(odd) .week-label { visibility: hidden; } }
+.weeks-table { margin-top: .75rem; }
+.weeks-table summary { cursor: pointer; color: var(--brand-700); font-weight: 600; font-size: .9rem; min-height: var(--tap); display: flex; align-items: center; }
+.table-scroll { overflow-x: auto; }
+.weeks-table table { width: 100%; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
+.weeks-table th, .weeks-table td { padding: .45rem .35rem; text-align: right; border-bottom: 1px solid var(--line); }
+.weeks-table th:first-child, .weeks-table td:first-child { text-align: left; white-space: nowrap; }
 
 /* ---------- Toast ---------- */
 #toast { position: fixed; left: 50%; bottom: 1.25rem; transform: translate(-50%, 8px); background: var(--brand-900); color: #fff; padding: .75rem 1.1rem;

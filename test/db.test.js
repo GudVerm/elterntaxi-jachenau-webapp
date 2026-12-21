@@ -353,6 +353,37 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     assert.deepEqual(dMine.driving.find((x) => x.id === hin.id).thanks, [{ name: 'Paula', message: 'Lena war begeistert!' }]);
     assert.equal((await parent('my_rides')).booked.find((b) => b.ride_id === hin.id).thanked, true);
 
+    // Admin-Übersicht: nur für Admins, Fahrten zählen ab einer Buchung, Woche nach Ortszeit
+    await rejects(parent('admin_stats'), /Nur für Admins/);
+    const s0 = await a1('admin_stats');
+    assert.equal(s0.weeks.length, 12);
+    const { rows: [{ mon }] } = await pg.query(`SELECT date_trunc('week', now() AT TIME ZONE 'Europe/Berlin')::date::text AS mon`);
+    assert.equal(s0.weeks[11].week, mon);
+    assert.ok(s0.users_recent >= 2 && s0.users_recent <= s0.users_active);
+    // Vor 5 Wochen: Montag 0:30 Ortszeit gehört schon zur Woche, Sonntag 23:30 davor noch nicht
+    const addRide = async (offset, status = 'open') => (await pg.query(`INSERT INTO public.rides (driver_id, from_stop, to_stop, depart_at, seats, status, note)
+      VALUES ($1, 'jachenau-post', 'lenggries-schule', ($2::date - 35 + $3::interval) AT TIME ZONE 'Europe/Berlin', 3, $4, 'GEHEIM') RETURNING id`,
+    [maxId, mon, offset, status])).rows[0].id;
+    const old = [await addRide('30 minutes'), await addRide('-30 minutes'), await addRide('1 day'), await addRide('2 days', 'cancelled')];
+    for (const id of [old[0], old[1], old[3]]) {
+      await pg.query('INSERT INTO public.bookings (ride_id, booked_by, child_id) VALUES ($1, $2, $3), ($1, $2, NULL)', [id, paulaId, lena.id]);
+    }
+    const wk = (await a1('admin_stats')).weeks;
+    assert.deepEqual(wk[6], { week: wk[6].week, rides: 1, seats: 2, empty: 1, cancelled: 1 });
+    assert.deepEqual([wk[5].rides, wk[5].seats], [1, 2]);
+
+    // Export: nur für Admins, Zeitraum inklusive, keine Namen oder Freitexte
+    const { rows: [span] } = await pg.query('SELECT ($1::date - 36)::text AS a, ($1::date - 33)::text AS b', [mon]);
+    await rejects(parent('admin_export_rides', { p_from: span.a, p_to: span.b }), /Nur für Admins/);
+    await rejects(a1('admin_export_rides', { p_from: span.b, p_to: span.a }), /liegt vor/);
+    await rejects(a1('admin_export_rides', { p_from: null, p_to: span.a }), /angeben/);
+    const exp = await a1('admin_export_rides', { p_from: span.a, p_to: span.b });
+    assert.deepEqual(exp.map((e) => [e.time, e.weekday, e.children, e.adults, e.status]),
+      [['23:30', 7, 1, 1, 'gefahren'], ['00:30', 1, 1, 1, 'gefahren'], ['00:00', 2, 0, 0, 'ohne Mitfahrer'], ['00:00', 3, 0, 0, 'abgesagt']]);
+    assert.deepEqual(Object.keys(exp[0]).sort(), ['adults', 'children', 'date', 'from', 'regular', 'seats', 'status', 'time', 'to', 'weekday']);
+    assert.ok(!/GEHEIM|Paula|Lena|Max/.test(JSON.stringify(exp)));
+    await pg.query('DELETE FROM public.rides WHERE id = ANY($1)', [old]);
+
     // Konto löschen: Fahrten werden abgesagt, Gebuchte informiert, alles weg
     await rejects(a1('delete_my_account'), /zwei weitere Admins/);
     await driver('delete_my_account');
