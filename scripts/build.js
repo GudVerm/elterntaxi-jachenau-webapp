@@ -25,5 +25,10 @@ if (process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY) {
   fs.writeFileSync(path.join(out, 'config.js'), `window.ELTERNTAXI_CONFIG = ${JSON.stringify({
     supabaseUrl: process.env.SUPABASE_URL, supabaseKey: process.env.SUPABASE_PUBLISHABLE_KEY }, null, 2)};\n`);
 }
+// Versionsnummer an eigene Dateien hängen, damit Browser nach einem Update nicht alte Dateien aus dem Cache nehmen
+const version = (process.env.GITHUB_SHA || Date.now().toString(36)).slice(0, 10);
+const indexFile = path.join(out, 'index.html');
+fs.writeFileSync(indexFile, fs.readFileSync(indexFile, 'utf8')
+  .replace(/(src|href)="((?:vendor\/[^"]+|config|api|app|style)\.(?:js|css))"/g, `$1="$2?v=${version}"`));
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
 console.log(`Seite gebaut: ${path.relative(root, out)}/`);
