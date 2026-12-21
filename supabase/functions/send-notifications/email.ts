@@ -21,6 +21,10 @@ const KIND: Record<string, { label: string; fg: string; bg: string; cta: string 
   arrived: { label: 'Angekommen', fg: C.brandDark, bg: C.brandLight, cta: 'Fahrt ansehen' },
   approved: { label: 'Freigegeben', fg: C.brandDark, bg: C.brandLight, cta: 'Zur App' },
   return_ride: { label: 'Rückfahrt', fg: C.brandDark, bg: C.brandLight, cta: 'Rückfahrt buchen' },
+  departed: { label: 'Losgefahren', fg: C.sunDark, bg: C.sunLight, cta: 'Fahrt ansehen' },
+  delay: { label: 'Live-Status', fg: C.sunDark, bg: C.sunLight, cta: 'Fahrt ansehen' },
+  absent: { label: 'Fährt nicht mit', fg: C.red, bg: C.redLight, cta: 'Meine Fahrten öffnen' },
+  feedback: { label: 'Feedback', fg: C.brandDark, bg: C.brandLight, cta: 'Feedback ansehen' },
   thanks: { label: 'Dankeschön', fg: C.sunDark, bg: C.sunLight, cta: 'Meine Fahrten öffnen' },
 };
 

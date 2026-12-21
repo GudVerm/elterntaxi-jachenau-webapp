@@ -57,6 +57,8 @@ const ICONS = {
   back: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   snow: '<path d="M2 12h20M12 2v20m-8-8 2-2-2-2m16 4-2-2 2-2M10 4l2 2 2-2m-4 16 2-2 2 2"/>',
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"/>',
+  message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   edit: '<path d="M12 20h9"/><path d="M16.4 3.6a2 2 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
 };
 const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -124,6 +126,9 @@ function renderNav() {
     (u ? `<button class="extra" id="logout" type="button" title="Abmelden" aria-label="Abmelden">${icon('logout')}<span class="label">Abmelden</span></button>` : '');
   tabbar.innerHTML = primary.map(([h, , s, ic, cls]) => `<a href="${h}" class="${[h === route ? 'active' : '', cls || ''].join(' ').trim()}"${h === route ? ' aria-current="page"' : ''}>${icon(ic)}<span>${s}</span></a>`).join('');
   document.body.classList.toggle('has-tabbar', primary.length > 0);
+  // Feedback-Knopf unter jeder Seite (nur angemeldet); merkt sich, von welcher Seite man kommt
+  document.getElementById('feedback-bar').hidden = !u || route === '#/feedback';
+  document.getElementById('feedback-link').href = `#/feedback?von=${encodeURIComponent(route)}`;
   const lo = document.getElementById('logout');
   if (lo) lo.addEventListener('click', async () => { await api('/logout', { method: 'POST' }); state.user = null; location.hash = '#/'; render(); });
 }
@@ -135,7 +140,12 @@ const routes = {
   '#/meine': () => viewMine(),
   '#/route': () => viewRoute(),
   '#/profil': () => viewProfile(),
-  '#/admin': () => viewAdmin(),
+  '#/admin': () => {
+    const tab = new URLSearchParams(location.hash.split('?')[1] || '').get('tab');
+    if (ADMIN_TABS.includes(tab)) adminTab = tab;
+    return viewAdmin();
+  },
+  '#/feedback': () => viewFeedback(),
   '#/hinweise': () => viewNotifications(),
   '#/suchen': () => viewSearch(),
   '#/einladen': () => viewInvite(),
@@ -159,7 +169,11 @@ window.addEventListener('hashchange', render);
 // Beim Zurückkehren in die App neue Hinweise zeigen
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible' || !state.user) return;
-  try { await refreshMe(); renderNav(); } catch (e) { /* offline */ }
+  try {
+    await refreshMe(); renderNav();
+    // Live-Status auffrischen, aber nicht, während gerade ein Formular offen ist
+    if (location.hash.split('?')[0] === '#/meine' && !needsConsent() && !$app.querySelector('details[open]')) await viewMine();
+  } catch (e) { /* offline */ }
 });
 
 function pendingNotice() {
@@ -349,7 +363,7 @@ function rideCard(r, kids) {
         <div class="actions"><button class="btn" type="submit">Platz buchen</button>
           ${r.i_booked ? '<span class="badge active">Du hast hier schon gebucht</span>' : ''}</div>
       </form>`;
-  return `<article class="card ride">${rideBody(r, seats, seriesMeta(r))}<div class="ride-foot">${foot}</div></article>`;
+  return `<article class="card ride">${rideBody(r, seats, seriesMeta(r) + delayMeta(r))}<div class="ride-foot">${foot}</div></article>`;
 }
 
 // ---------- Fahrt anbieten ----------
@@ -467,6 +481,47 @@ function checkinButtons(p) {
   </div>`;
 }
 
+// Live-Status: Fahrer meldet Verspätung und Losfahren, Eltern sehen beides
+const expectedAt = (r) => new Date(new Date(r.depart_at).getTime() + (r.delay_min || 0) * 60e3);
+const delayMeta = (r) => (r.delay_min && r.status === 'open'
+  ? `<span class="badge pending">${icon('clock')}etwa ${r.delay_min} Min. später</span>` : '');
+const DELAYS = [5, 10, 15, 20, 30];
+
+function liveControls(r) {
+  if (!r.checkin_open || !r.passengers.some((p) => !p.picked_up_at && !p.arrived_at)) return '';
+  const started = !!r.started_at;
+  return `<div class="live" role="group" aria-label="Live-Status">
+    <p class="small muted">${started ? `Losgefahren um ${esc(fmtClock(r.started_at))}. Die Eltern wissen Bescheid.` : 'Sag den Eltern mit einem Tipp Bescheid:'}</p>
+    <div class="actions">${started
+    ? `<button type="button" class="btn ghost small" data-live="undo" data-id="${r.id}">Doch noch nicht losgefahren</button>`
+    : `<button type="button" class="btn" data-live="departed" data-id="${r.id}">${icon('car')}Bin losgefahren</button>`}</div>
+    <div class="delay-row"><span class="small">${icon('clock')}Verspätung:</span>
+      ${DELAYS.map((m) => `<button type="button" class="delay${r.delay_min === m ? ' active' : ''}" aria-pressed="${r.delay_min === m}" data-live="delay" data-min="${m}" data-id="${r.id}">${m} Min.</button>`).join('')}
+      ${r.delay_min ? `<button type="button" class="delay" data-live="delay" data-min="0" data-id="${r.id}">Doch pünktlich</button>` : ''}</div>
+  </div>`;
+}
+
+// Für Eltern: Stand der Fahrt, solange das Kind noch nicht eingestiegen ist
+function liveNotice(b) {
+  if (b.status !== 'open' || b.picked_up_at || b.arrived_at || (!b.started_at && !b.delay_min)) return '';
+  if (Date.now() > expectedAt(b).getTime() + 2 * 3600e3) return '';
+  const name = esc(b.driver_name.split(' ')[0]);
+  const eta = esc(fmtClock(expectedAt(b)));
+  const late = b.delay_min ? `Etwa ${b.delay_min} Minuten später als geplant, Abfahrt gegen ${eta} Uhr.` : `Geplante Abfahrt um ${eta} Uhr.`;
+  return `<div class="notice live-note${b.delay_min ? '' : ' ok'}" role="status">${icon(b.started_at ? 'car' : 'clock')}<div>
+    <strong>${b.started_at ? `${name} ist um ${esc(fmtClock(b.started_at))} losgefahren` : `${name} verspätet sich`}</strong><p>${late}</p></div></div>`;
+}
+
+// Kind krank: mit einem Tipp aus allen heutigen Fahrten austragen
+function absentBox(booked) {
+  const kids = [...new Map(booked.filter((b) => b.absent_open).map((b) => [b.child_id, b.child_name])).entries()];
+  if (!kids.length) return '';
+  return `<div class="card absent"><div><strong>${kids.length === 1 ? 'Kind krank' : 'Ein Kind krank'}?</strong>
+      <p class="small muted">Für heute austragen. Der Fahrer bekommt Bescheid, aber keinen Grund genannt.</p></div>
+    <div class="actions">${kids.map(([id, name]) => `<button type="button" class="btn secondary small" data-absent="${id}" data-name="${esc(name.split(' ')[0])}">
+      ${icon('x')}${esc(name.split(' ')[0])} heute austragen</button>`).join('')}</div></div>`;
+}
+
 const seriesMeta = (r) => (r.series_id ? `<span class="badge">${icon('repeat')}regelmäßig</span>` : '');
 
 function seriesCard(x) {
@@ -501,14 +556,16 @@ async function viewMine() {
     ${pageHead('Meine Fahrten', my.thanks_total ? `<span class="thanks-total">${icon('heart')}${my.thanks_total === 1 ? 'Ein Dankeschön' : `${my.thanks_total} Dankeschöns`} für deine Fahrten – schön, dass du fährst!</span>` : '',
       `<a class="btn secondary" href="#/suchen">${icon('search')}Platz suchen</a>`)}
     ${[...my.driving, ...my.booked].some((r) => r.status === 'open' && new Date(r.depart_at).toDateString() === today) ? '<div data-weather></div>' : ''}
+    ${absentBox(my.booked)}
     ${reqs.mine.length ? `<h2 class="section-label">${icon('search')}Meine Gesuche</h2>${reqs.mine.map(myRequestCard).join('')}` : ''}
     ${series.length ? `<h2 class="section-label">${icon('repeat')}Regelmäßige Fahrten</h2>${series.map(seriesCard).join('')}` : ''}
     <h2 class="section-label">${icon('steering')}Ich fahre</h2>
     ${my.driving.length ? my.driving.map((r) => `<article class="card ride">
       ${rideBody({ ...r, driver_name: '' }, `<div class="seats">${seatDots(r.seats - r.booked, r.seats)}<strong>${r.seats - r.booked} frei</strong><small>${r.booked} von ${r.seats} belegt</small></div>`,
-        dayMeta(r.depart_at) + seriesMeta(r) + (r.return_of ? `<span class="badge">${icon('back')}Rückfahrt</span>` : '') + (r.status === 'cancelled' ? badge('cancelled') : ''))}
+        dayMeta(r.depart_at) + seriesMeta(r) + delayMeta(r) + (r.return_of ? `<span class="badge">${icon('back')}Rückfahrt</span>` : '') + (r.status === 'cancelled' ? badge('cancelled') : ''))}
       <div class="ride-foot">
         ${r.thanks.length ? `<ul class="thanks">${r.thanks.map((t) => `<li>${icon('heart')}<span><strong>${esc(t.name)}</strong> sagt Danke${t.message ? `: „${esc(t.message)}“` : '!'}</span></li>`).join('')}</ul>` : ''}
+        ${liveControls(r)}
         ${r.passengers.length ? `<ul class="people pax">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
           <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) : ''}
             ${checkinState(p)}</div>
@@ -525,11 +582,12 @@ async function viewMine() {
       ${rideBody(b, '', dayMeta(b.depart_at) + seriesMeta(b) + (b.status === 'cancelled' ? badge('cancelled') : ''))}
       ${b.status === 'cancelled' ? `<div class="notice cancel-note">${icon('ban')}<div><strong>Diese Fahrt wurde abgesagt.</strong>
         <p>${b.cancel_reason ? `Grund: „${esc(b.cancel_reason)}“` : 'Bitte kläre mit dem Fahrer, wie dein Kind jetzt hinkommt.'}</p></div></div>` : ''}
+      ${liveNotice(b)}
       <div class="ride-foot"><ul class="people"><li>${avatar(b.child_name || state.user.name)}
         <div class="who"><strong>${esc(b.child_name || 'ich selbst')}</strong><span>Fahrer/in: ${esc(b.driver_name)} · <span class="nowrap">${esc(b.driver_phone)}</span></span>
           ${checkinState(b)}</div>
         <div class="acts"><a class="icon-btn" href="${telHref(b.driver_phone)}" aria-label="${esc(b.driver_name)} anrufen">${icon('phone')}</a>
-        ${b.status === 'open' && new Date(b.depart_at) > new Date() ? `<button class="icon-btn danger" data-unbook="${b.booking_id}" aria-label="Buchung stornieren" title="Buchung stornieren">${icon('x')}</button>` : ''}</div></li></ul>
+        ${b.status === 'open' && !b.picked_up_at && expectedAt(b) > new Date() ? `<button class="icon-btn danger" data-unbook="${b.booking_id}" aria-label="Buchung stornieren" title="Buchung stornieren">${icon('x')}</button>` : ''}</div></li></ul>
         ${bookedExtras(b, thankedRides, my.booked)}</div>
     </article>`).join('') : emptyState('calendar', 'Keine Buchungen', 'Freie Plätze findest du unter „Fahrten“.', `<a class="btn secondary" href="#/">${icon('car')}Fahrten ansehen</a>`)}`;
   $app.querySelectorAll('[data-unbook]').forEach((b) => b.addEventListener('click', async () => {
@@ -555,6 +613,24 @@ async function viewMine() {
       : 'Fahrt absagen?\n\nGrund (optional):', '');
     if (reason === null) return;
     try { await api(`/rides/${b.dataset.cancel}/cancel`, { method: 'POST', body: { reason } }); toast('Fahrt abgesagt.'); viewMine(); } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-live]').forEach((b) => b.addEventListener('click', async () => {
+    const { live: step, id, min } = b.dataset;
+    b.disabled = true;
+    try {
+      const res = await api(`/rides/${id}/live`, { method: 'POST', body: step === 'delay' ? { step, delay: min } : { step } });
+      toast(res.informed ? `${plural(res.informed, 'Familie bekommt', 'Familien bekommen')} eine Nachricht.` : 'Gespeichert.');
+      viewMine();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  }));
+  $app.querySelectorAll('[data-absent]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`${b.dataset.name} aus allen heutigen Fahrten austragen? Der Platz wird frei.`)) return;
+    b.disabled = true;
+    try {
+      const res = await api(`/children/${b.dataset.absent}/absent`, { method: 'POST' });
+      toast(`${b.dataset.name} ist für heute ausgetragen.${res.drivers.length ? ` ${res.drivers.join(' und ')} ${res.drivers.length === 1 ? 'bekommt' : 'bekommen'} Bescheid.` : ''}`);
+      viewMine();
+    } catch (e) { toast(e.message); b.disabled = false; }
   }));
   $app.querySelectorAll('[data-checkin]').forEach((b) => b.addEventListener('click', async () => {
     try { await api(`/bookings/${b.dataset.id}/checkin`, { method: 'POST', body: { step: b.dataset.checkin } }); viewMine(); } catch (e) { toast(e.message); }
@@ -911,9 +987,11 @@ async function saveFile(name, text, type) {
 
 // ---------- Admin ----------
 let adminTab = 'uebersicht';
+const ADMIN_TABS = ['uebersicht', 'offen', 'eltern', 'kinder', 'ferien', 'feedback'];
 async function viewAdmin() {
   if (state.user.role !== 'admin') { location.hash = '#/'; return; }
-  const [o, holidays, stats] = await Promise.all([api('/admin/overview'), adminTab === 'ferien' ? api('/holidays') : [],
+  const [o, feedback, holidays, stats] = await Promise.all([
+    api('/admin/overview'), api('/admin/feedback'), adminTab === 'ferien' ? api('/holidays') : [],
     adminTab === 'uebersicht' ? api('/admin/stats') : null]);
   const pendU = o.users.filter((u) => u.status === 'pending');
   const pendC = o.children.filter((c) => c.status === 'pending');
@@ -991,9 +1069,12 @@ async function viewAdmin() {
     },
   };
 
+  tabs.feedback = () => feedbackList(feedback);
+  const newFeedback = feedback.filter((f) => !f.done_at).length;
   const open = pendU.length + pendC.length;
   $app.innerHTML = `${pageHead('Admin-Bereich', '', `<a class="btn secondary" href="#/einladen">${icon('qr')}Eltern einladen</a>`)}
-    <div class="tabs" role="tablist">${[['uebersicht', 'Übersicht'], ['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder'], ['ferien', 'Ferien']]
+    <div class="tabs" role="tablist">${[['uebersicht', 'Übersicht'], ['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder'], ['ferien', 'Ferien'],
+      ['feedback', `Feedback${newFeedback ? `<span class="count">${newFeedback}</span>` : ''}`]]
       .map(([k, t]) => `<button role="tab" aria-selected="${k === adminTab}" data-tab="${k}" class="${k === adminTab ? 'active' : ''}">${t}</button>`).join('')}</div>
     <div id="tab" role="tabpanel">${tabs[adminTab]()}</div>`;
 
@@ -1009,6 +1090,9 @@ async function viewAdmin() {
         : r.status === 'rejected' ? 'Abgelehnt.' : 'Erste Freigabe erteilt. Ein weiterer Admin muss bestätigen.');
       viewAdmin();
     } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-fbdone]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/admin/feedback/${b.dataset.fbdone}/done`, { method: 'POST', body: { done: b.dataset.done === '1' } }); viewAdmin(); } catch (e) { toast(e.message); }
   }));
   const ex = document.getElementById('export');
   if (ex) bindForm(ex, async (d) => {
@@ -1042,6 +1126,41 @@ async function viewAdmin() {
   });
 }
 
+// ---------- Feedback ----------
+const FEEDBACK_KINDS = { problem: 'Etwas klappt nicht', idee: 'Ich habe eine Idee', lob: 'Das ist gut' };
+const PAGE_NAMES = { '#/': 'Fahrten', '#/anbieten': 'Fahrt anbieten', '#/meine': 'Meine Fahrten', '#/route': 'Route & Karte', '#/profil': 'Profil',
+  '#/admin': 'Admin', '#/hinweise': 'Benachrichtigungen', '#/suchen': 'Platz suchen', '#/einladen': 'Einladen' };
+
+function viewFeedback() {
+  const from = new URLSearchParams(location.hash.split('?')[1] || '').get('von') || '#/';
+  $app.innerHTML = `
+    ${pageHead('Feedback geben', 'Was klappt, was nervt, was fehlt? Jede Rückmeldung hilft.')}
+    <form class="card" id="feedback" style="max-width:640px">
+      <fieldset><legend>Worum geht’s?</legend>
+        <div class="chips">${Object.entries(FEEDBACK_KINDS).map(([k, t], i) => `<label class="chip"><input type="radio" name="kind" value="${k}"${i ? '' : ' checked'}><span>${t}</span></label>`).join('')}</div></fieldset>
+      <label>Deine Nachricht<textarea name="message" rows="5" maxlength="2000" required placeholder="z. B. Beim Buchen wusste ich nicht, …"></textarea></label>
+      <p class="small muted">Die Admins sehen deine Nachricht mit deinem Namen, damit sie nachfragen können.</p>
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn" type="submit">${icon('message')}Abschicken</button></div>
+    </form>`;
+  bindForm(document.getElementById('feedback'), async (d) => {
+    await api('/feedback', { method: 'POST', body: { ...d, page: PAGE_NAMES[from] ? from : null } });
+    toast('Danke! Deine Rückmeldung ist bei den Admins.');
+    location.hash = PAGE_NAMES[from] ? from : '#/';
+  });
+}
+
+function feedbackList(list) {
+  if (!list.length) return emptyState('message', 'Noch kein Feedback', 'Der Knopf „Feedback geben“ steht unter jeder Seite der App.');
+  return list.map((f) => `<div class="card feedback${f.done_at ? ' done' : ''}">
+    <div class="row spread"><div class="entity-head"><strong>${esc(f.user_name)}</strong>
+        <span class="badge${{ problem: ' cancelled', idee: ' pending', lob: ' active' }[f.kind]}">${{ problem: 'Problem', idee: 'Idee', lob: 'Lob' }[f.kind]}</span></div>
+      <button class="btn small ${f.done_at ? 'ghost' : 'secondary'}" data-fbdone="${f.id}" data-done="${f.done_at ? 0 : 1}">${f.done_at ? 'Wieder öffnen' : `${icon('check')}Erledigt`}</button></div>
+    <p class="feedback-text">${esc(f.message)}</p>
+    <div class="entity-meta">${esc(shortDay(f.created_at))}, ${esc(fmtClock(f.created_at))}${f.page ? ` · Seite: ${esc(PAGE_NAMES[f.page] || f.page)}` : ''} · ${telLink(f.user_phone)}
+      ${f.done_at ? `<br>Erledigt${f.done_by_name ? ` von ${esc(f.done_by_name)}` : ''}` : ''}</div></div>`).join('');
+}
+
 // ---------- Benachrichtigungen ----------
 async function viewNotifications() {
   const list = await api('/notifications');
@@ -1053,7 +1172,8 @@ async function viewNotifications() {
     return `${shortDay(iso)}, ${fmtClock(iso)}`;
   };
   const KIND_ICON = { booking: 'userPlus', unbooked: 'x', removed: 'x', cancelled: 'ban', new_ride: 'car', new_series: 'repeat',
-    picked_up: 'car', arrived: 'check', approved: 'shield', new_request: 'search', request_matched: 'check' };
+    picked_up: 'car', arrived: 'check', approved: 'shield', new_request: 'search', request_matched: 'check',
+    departed: 'car', delay: 'clock', absent: 'x', feedback: 'message' };
   $app.innerHTML = `${pageHead('Benachrichtigungen', '', `<a class="btn ghost" href="#/profil">${icon('bell')}Einstellungen</a>`)}
     ${list.length ? `<div class="card"><ul class="people notif-list">${list.map((n) => `<li class="${n.read ? '' : 'unread'} k-${esc(n.kind)}">
       <span class="avatar notif-ic" aria-hidden="true">${icon(KIND_ICON[n.kind] || 'bell')}</span>
@@ -1102,7 +1222,7 @@ function notifyCard() {
   const watch = n.watch_stops || kidStops;
   return `<form class="card" id="notify"><h2>${icon('bell')} Benachrichtigungen</h2>
     <p class="muted small">Du bekommst eine Nachricht, wenn jemand bei dir bucht oder storniert, eine gebuchte Fahrt abgesagt wird
-      und wenn dein Kind eingestiegen und angekommen ist.</p>
+      wenn der Fahrer losfährt oder sich verspätet und wenn dein Kind eingestiegen und angekommen ist.</p>
     <div class="push-row" id="pushrow"><div><strong>Push auf diesem Gerät</strong><span class="small muted" id="pushstate">wird geprüft …</span></div>
       <button class="btn small secondary" type="button" id="pushbtn" hidden></button></div>
     <label class="check"><input type="checkbox" name="email"${n.email ? ' checked' : ''}> <span>Zusätzlich per E-Mail an ${esc(state.user.email)}</span></label>
@@ -1269,8 +1389,9 @@ function viewPrivacy() {
           ob du als Elterntaxi fährst, Rolle (Elternteil/Admin), Zeitpunkt deiner Einwilligung.</li>
         <li><strong>Deine Kinder:</strong> Name, Klasse/Schule und Einstiegshaltestelle (freiwillig), außerdem freiwillig: ob ein Kindersitz nötig ist,
           Hinweise für den Fahrer und ein Notfallkontakt (Name und Telefonnummer).</li>
-        <li><strong>Fahrten:</strong> angebotene Fahrten und Rückfahrten, Buchungen, Mitfahrgesuche, Dankeschöns an Fahrer (sieht nur der Fahrer), Absagen mit Grund und die Abholbestätigung
-          (Uhrzeit „eingestiegen“ und „angekommen“).</li>
+        <li><strong>Fahrten:</strong> angebotene Fahrten und Rückfahrten, Buchungen, Mitfahrgesuche, Dankeschöns an Fahrer (sieht nur der Fahrer), Absagen mit Grund, die Abholbestätigung
+          (Uhrzeit „eingestiegen“ und „angekommen“) sowie gemeldete Abfahrt und Verspätung. Trägst du ein Kind für heute aus, speichern wir keinen Grund.</li>
+        <li><strong>Feedback:</strong> Rückmeldungen zur App, die du uns freiwillig schickst (sehen nur die Admins, mit deinem Namen).</li>
         <li><strong>Freigaben:</strong> welcher Admin wann ein Konto oder Kind freigegeben oder abgelehnt hat (Vier-Augen-Prinzip).</li>
         <li><strong>Benachrichtigungen:</strong> die Nachrichten in der App, deine Einstellungen dazu und – wenn du Push einschaltest – die
           Push-Adresse deines Geräts.</li>

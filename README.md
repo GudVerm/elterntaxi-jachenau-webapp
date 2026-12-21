@@ -21,6 +21,11 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
 - **Absage mit Info**: Wer eine Fahrt absagt, kann einen Grund angeben. Alle Gebuchten werden benachrichtigt und sehen ihn.
 - **Abholbestätigung**: Ab 2 Stunden vor der Abfahrt hakt der Fahrer pro Kind „Eingestiegen“ und „Angekommen“ ab,
   die Eltern bekommen jeweils eine Nachricht.
+- **Live-Status am Morgen**: Ab 2 Stunden vor der Abfahrt meldet der Fahrer „Bin losgefahren“ oder eine Verspätung (5 bis 30 Minuten).
+  Alle Familien, deren Kind noch nicht eingestiegen ist, bekommen eine Nachricht. Unterwegs ist die Fahrt nicht mehr buchbar.
+- **Für heute austragen**: Ist ein Kind krank, tragen es die Eltern unter „Meine Fahrten“ mit einem Tipp aus allen heutigen Fahrten
+  (und Gesuchen) aus. Der Fahrer wird informiert, der Platz wird frei. Ein Grund wird weder gespeichert noch weitergegeben (Gesundheitsangabe).
+- **Feedback**: Der Knopf „Feedback geben“ steht unter jeder Seite. Admins bekommen eine Nachricht und haken Rückmeldungen unter Admin → Feedback ab.
 - **Hinweise & Notfallkontakt pro Kind** (z. B. Kindersitz nötig, Allergie): pflegen die Eltern im Profil, sehen kann sie
   nur der Fahrer, bei dem das Kind eingebucht ist.
 - **Benachrichtigungen**: in der App (Glocke), als Push aufs Handy und auf Wunsch per E-Mail – bei Buchung, Storno,
