@@ -25,13 +25,17 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     }
 
     // Aufruf einer RPC-Funktion als angemeldeter Nutzer (wie über supabase.rpc)
+    // Nutzer in codeEntered haben den Code der Zwei-Faktor-Anmeldung eingegeben (Token mit aal2)
+    const codeEntered = new Set();
+    const addFactor = (id) => pg.query(`INSERT INTO auth.mfa_factors (user_id, status) VALUES ($1, 'verified')`, [id]);
     async function rpc(uid, fn, args = {}) {
       const names = Object.keys(args);
       const sql = `SELECT public.${fn}(${names.map((n, i) => `${n} => $${i + 1}`).join(', ')}) AS r`;
       await pg.query('BEGIN');
       try {
         await pg.query(`SET LOCAL ROLE ${uid ? 'authenticated' : 'anon'}`);
-        await pg.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [uid || '']);
+        await pg.query(`SELECT set_config('request.jwt.claim.sub', $1, true), set_config('request.jwt.claims', $2, true)`,
+          [uid || '', JSON.stringify({ sub: uid, aal: codeEntered.has(uid) ? 'aal2' : 'aal1' })]);
         const { rows } = await pg.query(sql, names.map((n) => args[n]));
         await pg.query('COMMIT');
         return rows[0].r;
@@ -50,6 +54,7 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     async function seedAdmin(name, email) {
       const id = await signUp(email, { name, phone: '+49 170 0000000' });
       await pg.query(`UPDATE public.profiles SET role = 'admin', status = 'active' WHERE id = $1`, [id]);
+      await addFactor(id); codeEntered.add(id);
       return id;
     }
 
@@ -458,6 +463,132 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     await rejects(parent('admin_feedback_done', { p_id: fb[0].id }), /Nur für Admins/);
     await a1('admin_feedback_done', { p_id: fb[0].id });
     assert.equal((await a2('admin_feedback'))[0].done_by_name, 'Anna Admin');
+
+    // Zwei-Faktor-Anmeldung: Admin-Rechte nur mit eingerichtetem zweiten Faktor UND eingegebenem Code
+    const annaId = (await a1('me')).user.id; const berndId = (await a2('me')).user.id;
+    assert.equal((await a1('me')).two_factor, true);
+    codeEntered.delete(annaId);
+    assert.deepEqual(await a1('me'), { user: null, code_needed: true });
+    await rejects(a1('list_rides'), /Authenticator-App/);
+    await rejects(a1('admin_overview'), /Authenticator-App/);
+    await rejects(a1('delete_my_account'), /Authenticator-App/);
+    assert.equal((await a1('stats')).top_drivers, undefined);
+    codeEntered.add(annaId);
+    await rejects(a1('admin_reset_two_factor', { p_user: annaId }), /eigene/);
+    await rejects(parent('admin_reset_two_factor', { p_user: annaId }), /Nur für Admins/);
+    await rejects(a1('admin_reset_two_factor', { p_user: paulaId }), /keine Zwei-Faktor/);
+    await pg.query('INSERT INTO auth.sessions (user_id) VALUES ($1), ($2)', [annaId, berndId]);
+    assert.deepEqual((await a1('admin_two_factor')).sort(), [annaId, berndId].sort());
+    assert.equal((await a1('admin_check')).id, annaId);
+    await a1('admin_reset_two_factor', { p_user: berndId });
+    assert.deepEqual((await pg.query('SELECT user_id FROM auth.sessions')).rows, [{ user_id: annaId }]);
+    // Zurückgesetzter Admin: App geht, Admin-Rechte erst wieder nach dem Einrichten (auch mit altem aal2-Token)
+    assert.equal((await a2('my_notifications'))[0].kind, 'security');
+    const foreign = (await driver('create_ride', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_at: depart, p_seats: 2 })).id;
+    for (const withCode of [true, false]) {
+      if (!withCode) codeEntered.delete(berndId);
+      assert.equal((await a2('me')).user.role, 'admin');
+      await a2('list_rides');
+      await rejects(a2('admin_overview'), /braucht die Zwei-Faktor/);
+      await rejects(a2('admin_check'), /braucht die Zwei-Faktor/);
+      await rejects(a2('cancel_ride', { p_ride_id: foreign }), /Nur der Fahrer/);
+    }
+    await addFactor(berndId); codeEntered.add(berndId);
+    await a2('cancel_ride', { p_ride_id: foreign });
+
+    // Kalender-Abo: geheime Adresse, nur eigene Fahrten, keine Telefonnummern oder Hinweise
+    assert.deepEqual(await parent('calendar_link'), { token: null });
+    const tok = (await parent('calendar_on')).token;
+    assert.match(tok, /^[0-9a-f]{64}$/);
+    assert.equal((await parent('calendar_link')).token, tok);
+    const feed = async (t) => (await pg.query('SELECT public.calendar_feed($1) r', [t])).rows[0].r;
+    await rejects(parent('calendar_feed', { p_token: tok }), /permission denied/);
+    const kid = await pg.query(`SELECT id FROM public.children WHERE parent_id = $1 AND status = 'active' LIMIT 1`, [paulaId]);
+    const calRide = (await driver('create_ride', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_at: new Date(Date.now() + 30 * 3600e3).toISOString(), p_seats: 2 })).id;
+    await parent('book_ride', { p_ride_id: calRide, p_child_ids: [kid.rows[0].id], p_self: true });
+    const pe = (await feed(tok)).find((e) => e.id === calRide);
+    assert.deepEqual([pe.role, pe.from, pe.driver, pe.names, pe.self], ['passenger', 'Laich', 'Max', ['Lena'], true]);
+    const de = (await feed((await driver('calendar_on')).token)).find((e) => e.id === calRide);
+    assert.deepEqual([de.role, de.names, de.seats], ['driver', ['Lena', 'Paula'], 2]);
+    assert.ok(!/170|8043|Erdnuss|Mutter/.test(JSON.stringify([pe, de])));
+    const tok2 = (await parent('calendar_on')).token;
+    assert.equal(await feed(tok), null, 'alte Adresse gilt nicht mehr');
+    assert.ok(await feed(tok2));
+    await parent('calendar_off');
+    assert.equal(await feed(tok2), null);
+    assert.equal(await feed(null), null);
+
+    // Zweites Elternteil: einladen, annehmen, zwei Admins geben frei
+    const benId = await signUp('ben@test.de', { name: 'Ben Vater', phone: '+49 170 4444444' });
+    const ben = as(benId); const kidId = Number(kid.rows[0].id);
+    await a1('admin_decide', { p_type: 'user', p_id: benId, p_decision: 'approve' });
+    await a2('admin_decide', { p_type: 'user', p_id: benId, p_decision: 'approve' });
+    await rejects(ben('create_child_invite', { p_child_id: kidId }), /nur das Elternteil/);
+    const oldInv = (await parent('create_child_invite', { p_child_id: kidId })).token;
+    const inv = (await parent('create_child_invite', { p_child_id: kidId })).token;
+    await rejects(ben('child_invite_info', { p_token: oldInv }), /gilt nicht mehr/);
+    await rejects(guest('child_invite_info', { p_token: inv }), /permission denied/);
+    assert.deepEqual(await ben('child_invite_info', { p_token: inv }), { child: 'Lena', invited_by: 'Paula Mutter', own: false });
+    await rejects(parent('accept_child_invite', { p_token: inv }), /eigener Link/);
+    await ben('accept_child_invite', { p_token: inv });
+    await rejects(a1('accept_child_invite', { p_token: inv }), /gilt nicht mehr/);
+    assert.match((await parent('my_notifications'))[0].title, /Ben Vater hat deine Einladung/);
+    // Vor der Freigabe: nur der Vorname, keine Rechte
+    let bm = await ben('me');
+    assert.deepEqual([bm.children, bm.waiting_children], [[], ['Lena']]);
+    const calBooking = (await parent('my_rides')).booked.find((b) => b.ride_id === calRide && b.child_id === kidId).booking_id;
+    await rejects(ben('cancel_booking', { p_booking_id: calBooking }), /Berechtigung/);
+    const link = (await a1('admin_overview')).links.find((l) => l.user_id === benId);
+    assert.deepEqual([link.child_name, link.parent_name, link.can_decide], ['Lena Mutter', 'Paula Mutter', true]);
+    assert.equal((await a1('admin_decide', { p_type: 'link', p_id: String(link.id), p_decision: 'approve' })).status, 'pending');
+    await rejects(a1('admin_decide', { p_type: 'link', p_id: String(link.id), p_decision: 'approve' }), /bereits entschieden/);
+    assert.equal((await ben('me')).children.length, 0);
+    assert.equal((await a2('admin_decide', { p_type: 'link', p_id: String(link.id), p_decision: 'approve' })).status, 'active');
+    bm = await ben('me');
+    assert.deepEqual([bm.children[0].name, bm.children[0].own, bm.children[0].parents.map((x) => x.name)], ['Lena Mutter', false, ['Paula Mutter', 'Ben Vater']]);
+    // Beide sehen die Buchung, Selbst-Buchungen des anderen nicht; auch im Kalender
+    const bb = (await ben('my_rides')).booked.filter((b) => b.ride_id === calRide);
+    assert.deepEqual(bb.map((b) => [b.child_name, b.booked_by_name]), [['Lena Mutter', 'Paula Mutter']]);
+    const benFeed = (await feed((await ben('calendar_on')).token)).find((e) => e.id === calRide);
+    assert.deepEqual([benFeed.names, benFeed.self], [['Lena'], false]);
+    // Verspätung, Einsteigen: beide bekommen genau eine Nachricht
+    const count = async (who, k) => (await who('my_notifications')).filter((n) => n.kind === k).length;
+    await pg.query(`UPDATE public.rides SET depart_at = now() + interval '20 minutes' WHERE id = $1`, [calRide]);
+    let b0 = [await count(parent, 'delay'), await count(ben, 'delay'), await count(parent, 'picked_up'), await count(ben, 'picked_up')];
+    await driver('ride_live_status', { p_ride_id: calRide, p_step: 'delay', p_delay: 5 });
+    await driver('ride_checkin', { p_booking_id: calBooking, p_step: 'picked_up' });
+    assert.deepEqual([await count(parent, 'delay'), await count(ben, 'delay'), await count(parent, 'picked_up'), await count(ben, 'picked_up')], b0.map((n) => n + 1));
+    await driver('ride_checkin', { p_booking_id: calBooking, p_step: 'undo' });
+    // Das andere Elternteil storniert: Fahrer und Paula erfahren es, danach bucht Ben neu; doppelt geht nicht
+    await ben('cancel_booking', { p_booking_id: calBooking });
+    assert.match((await driver('my_notifications'))[0].body, /Ben Vater hat storniert/);
+    assert.equal((await parent('my_notifications'))[0].kind, 'unbooked');
+    await ben('book_ride', { p_ride_id: calRide, p_child_ids: [kidId] });
+    await rejects(parent('book_ride', { p_ride_id: calRide, p_child_ids: [kidId] }), /bereits eingebucht/);
+    await rejects(ben('book_ride', { p_ride_id: calRide, p_child_ids: [tom.id] }), /eigenen Kinder/);
+    // Fahrer entfernt / sagt ab: beide
+    b0 = [await count(parent, 'removed'), await count(ben, 'removed')];
+    await driver('cancel_booking', { p_booking_id: (await ben('my_rides')).booked.find((b) => b.ride_id === calRide).booking_id });
+    assert.deepEqual([await count(parent, 'removed'), await count(ben, 'removed')], b0.map((n) => n + 1));
+    // Verknüpfung lösen: Buchung geht an Paula, Ben sieht nichts mehr
+    await ben('book_ride', { p_ride_id: calRide, p_child_ids: [kidId] });
+    await rejects(driver('remove_child_parent', { p_link_id: link.id }), /nicht gefunden/);
+    await parent('remove_child_parent', { p_link_id: link.id });
+    assert.equal((await ben('me')).children.length, 0);
+    assert.ok(!(await ben('my_rides')).booked.some((b) => b.ride_id === calRide));
+    assert.ok((await parent('my_rides')).booked.some((b) => b.ride_id === calRide && b.child_id === kidId && !b.booked_by_name));
+    // Löscht das Hauptkonto, bleibt das Kind samt Buchung beim anderen Elternteil
+    const evi = as(await signUp('evi@test.de', { name: 'Evi Mama', phone: '+49 170 5555555', children: [{ name: 'Rosa Mama' }] }));
+    const rosa = (await evi('me')).children[0].id;
+    await pg.query(`UPDATE public.profiles SET status = 'active' WHERE email = 'evi@test.de'`);
+    await pg.query(`UPDATE public.children SET status = 'active' WHERE id = $1`, [rosa]);
+    await ben('accept_child_invite', { p_token: (await evi('create_child_invite', { p_child_id: rosa })).token });
+    await pg.query(`UPDATE public.child_parents SET status = 'active' WHERE child_id = $1`, [rosa]);
+    const rosaRide = (await driver('create_ride', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_at: new Date(Date.now() + 26 * 3600e3).toISOString(), p_seats: 2 })).id;
+    await evi('book_ride', { p_ride_id: rosaRide, p_child_ids: [rosa], p_self: true });
+    await evi('delete_my_account');
+    assert.deepEqual((await ben('me')).children.map((c) => [c.name, c.own]), [['Rosa Mama', true]]);
+    assert.deepEqual((await ben('my_rides')).booked.filter((b) => b.ride_id === rosaRide).map((b) => b.child_name), ['Rosa Mama']);
 
     // Konto löschen: Fahrten werden abgesagt, Gebuchte informiert, alles weg
     await rejects(a1('delete_my_account'), /zwei weitere Admins/);

@@ -30,12 +30,16 @@ Deno.serve(async (req) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    // Aufrufer prüfen: angemeldet, aktiver Admin
+    // Aufrufer prüfen: aktiver Admin mit Zwei-Faktor-Anmeldung (dieselbe Prüfung wie im Admin-Bereich, mit dem Token des Aufrufers)
     const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
     const { data: who } = token ? await admin.auth.getUser(token) : { data: { user: null } };
     if (!who?.user) return json({ error: 'Bitte anmelden.' }, 401);
-    const { data: me } = await admin.from('profiles').select('id, role, status').eq('id', who.user.id).single();
-    if (!me || me.role !== 'admin' || me.status !== 'active') return json({ error: 'Nur für Admins.' }, 403);
+    const caller = createClient(Deno.env.get('SUPABASE_URL')!, secretKey(), {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    const { data: me, error: denied } = await caller.rpc('admin_check');
+    if (denied || !me) return json({ error: denied?.message ?? 'Nur für Admins.' }, 403);
 
     const body = await req.json().catch(() => ({}));
     const name = str(body.name, 100);

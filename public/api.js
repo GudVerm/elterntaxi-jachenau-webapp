@@ -18,8 +18,36 @@ function authError(e) {
   if (/password should be at least/i.test(m)) return 'Das Passwort muss mindestens 8 Zeichen haben.';
   if (/rate limit|too many/i.test(m)) return 'Zu viele Versuche. Bitte in ein paar Minuten erneut versuchen.';
   if (/database error saving new user/i.test(m)) return 'Bitte Name (Vor- und Nachname), E-Mail und Telefonnummer prüfen.';
+  if (/invalid totp|invalid mfa|invalid code|code.*invalid/i.test(m)) return 'Der Code stimmt nicht. Bitte den aktuellen Code aus der App eingeben.';
+  if (/challenge.*expired/i.test(m)) return 'Das hat zu lange gedauert. Bitte den aktuellen Code eingeben.';
+  if (/mfa.*disabled/i.test(m)) return 'Die Zwei-Faktor-Anmeldung ist auf dem Server noch nicht eingeschaltet.';
+  if (/reauthenticat|aal2/i.test(m)) return 'Bitte melde dich einmal ab und wieder an und versuche es dann noch einmal.';
   if (/failed to fetch|network/i.test(m)) return 'Keine Verbindung. Bitte Internet prüfen.';
   return m || 'Unbekannter Fehler.';
+}
+
+// Passwort prüfen, ohne die laufende Anmeldung zu ersetzen (die neue hätte den Zwei-Faktor-Code noch nicht)
+async function passwordOk(email, password) {
+  const tmp = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'elterntaxi-pruefung' } });
+  const { error } = await tmp.auth.signInWithPassword({ email, password: String(password || '') });
+  if (error) {
+    if (/invalid login credentials/i.test(error.message)) return false;
+    throw new Error(authError(error));
+  }
+  await tmp.auth.signOut({ scope: 'local' });
+  return true;
+}
+
+async function verifiedFactors() {
+  const { data, error } = await sb.auth.mfa.listFactors();
+  if (error) throw new Error(authError(error));
+  return data;
+}
+
+async function enterCode(factorId, code) {
+  const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code: String(code || '').replace(/\D/g, '') });
+  if (error) throw new Error(authError(error));
 }
 
 async function rpc(fn, args) {
@@ -27,6 +55,8 @@ async function rpc(fn, args) {
   if (error) throw new Error(error.message && !/^(JWT|permission denied)/i.test(error.message) ? error.message : 'Bitte anmelden.');
   return data;
 }
+
+const calendarUrl = ({ token }) => (token ? `${CFG.supabaseUrl}/functions/v1/calendar?token=${token}` : null);
 
 const ROUTES = [
   ['GET', /^\/stops$/, async () => {
@@ -40,6 +70,7 @@ const ROUTES = [
     const { error } = await sb.auth.signInWithPassword({ email: String(b.email || '').trim(), password: String(b.password || '') });
     if (error) throw new Error(authError(error));
     const me = await rpc('me');
+    if (me.code_needed) return { code_needed: true };
     const st = me.user && me.user.status;
     if (st === 'disabled' || st === 'rejected') {
       await sb.auth.signOut();
@@ -70,20 +101,55 @@ const ROUTES = [
   ['POST', /^\/me\/password$/, async (b) => {
     const { data: { user } } = await sb.auth.getUser();
     if (!user) throw new Error('Bitte anmelden.');
-    const check = await sb.auth.signInWithPassword({ email: user.email, password: String(b.old_password || '') });
-    if (check.error) throw new Error('Das bisherige Passwort stimmt nicht.');
+    if (!(await passwordOk(user.email, b.old_password))) throw new Error('Das bisherige Passwort stimmt nicht.');
     if (String(b.new_password || '').length < 8) throw new Error('Das Passwort muss mindestens 8 Zeichen haben.');
     const { error } = await sb.auth.updateUser({ password: b.new_password });
     if (error) throw new Error(authError(error));
     await sb.auth.signOut({ scope: 'others' });
     return { ok: true };
   }],
+  // Zwei-Faktor-Anmeldung (Supabase Auth, Code aus einer Authenticator-App)
+  ['POST', /^\/login\/code$/, async (b) => {
+    const { totp } = await verifiedFactors();
+    if (!totp.length) throw new Error('Bitte melde dich neu an.');
+    // Bei mehreren Geräten passt der Code nur zu einem davon
+    let err;
+    for (const f of totp) {
+      try { await enterCode(f.id, b.code); return { ok: true }; } catch (e) { err = e; }
+    }
+    throw err;
+  }],
+  ['GET', /^\/2fa$/, async () => (await verifiedFactors()).totp.map((f) => ({ id: f.id, name: f.friendly_name, created_at: f.created_at }))],
+  ['POST', /^\/2fa\/start$/, async () => {
+    // Abgebrochene Versuche wegräumen, sonst sammeln sie sich an
+    for (const f of (await verifiedFactors()).all) if (f.status !== 'verified') await sb.auth.mfa.unenroll({ factorId: f.id });
+    const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', issuer: 'Elterntaxi Jachenau',
+      friendlyName: `Eingerichtet am ${new Date().toLocaleString('de-DE')}` });
+    if (error) throw new Error(authError(error));
+    return { id: data.id, uri: data.totp.uri, secret: data.totp.secret };
+  }],
+  ['POST', /^\/2fa\/confirm$/, (b) => enterCode(b.id, b.code)],
+  ['DELETE', /^\/2fa\/([\w-]+)$/, async (b, [id]) => {
+    const { error } = await sb.auth.mfa.unenroll({ factorId: id });
+    if (error) throw new Error(authError(error));
+    await sb.auth.refreshSession();
+  }],
+  ['GET', /^\/admin\/2fa$/, () => rpc('admin_two_factor')],
+  ['POST', /^\/admin\/2fa\/([\w-]+)\/reset$/, (b, [id]) => rpc('admin_reset_two_factor', { p_user: id })],
+  // Kalender-Abo
+  ['GET', /^\/calendar$/, async () => calendarUrl(await rpc('calendar_link'))],
+  ['POST', /^\/calendar$/, async () => calendarUrl(await rpc('calendar_on'))],
+  ['DELETE', /^\/calendar$/, () => rpc('calendar_off')],
+  // Zweites Elternteil
+  ['POST', /^\/children\/(\d+)\/invite$/, (b, [id]) => rpc('create_child_invite', { p_child_id: Number(id) })],
+  ['POST', /^\/child-invite\/info$/, (b) => rpc('child_invite_info', { p_token: b.code })],
+  ['POST', /^\/child-invite\/accept$/, (b) => rpc('accept_child_invite', { p_token: b.code })],
+  ['DELETE', /^\/child-links\/(\d+)$/, (b, [id]) => rpc('remove_child_parent', { p_link_id: Number(id) })],
   ['POST', /^\/me\/privacy$/, (b) => rpc('accept_privacy', { p_version: b.version })],
   ['POST', /^\/me\/delete$/, async (b) => {
     const { data: { user } } = await sb.auth.getUser();
     if (!user) throw new Error('Bitte anmelden.');
-    const check = await sb.auth.signInWithPassword({ email: user.email, password: String(b.password || '') });
-    if (check.error) throw new Error('Das Passwort stimmt nicht.');
+    if (!(await passwordOk(user.email, b.password))) throw new Error('Das Passwort stimmt nicht.');
     await rpc('delete_my_account');
     await sb.auth.signOut({ scope: 'local' });
     return { ok: true };
@@ -146,7 +212,7 @@ const ROUTES = [
   ['POST', /^\/admin\/children$/, (b) => rpc('admin_create_child', { p_parent_id: b.parent_id, p_name: b.name,
     p_school_class: b.school_class || null, p_home_stop: b.home_stop || null })],
   ['POST', /^\/admin\/(user|child)\/([\w-]+)\/disable$/, (b, [type, id]) => rpc('admin_disable', { p_type: type, p_id: id })],
-  ['POST', /^\/admin\/(user|child)\/([\w-]+)\/(approve|reject)$/, (b, [type, id, decision]) =>
+  ['POST', /^\/admin\/(user|child|link)\/([\w-]+)\/(approve|reject)$/, (b, [type, id, decision]) =>
     rpc('admin_decide', { p_type: type, p_id: id, p_decision: decision, p_comment: b.comment || null })],
 ];
 
