@@ -6,7 +6,7 @@ const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'api.js', 'config.js',
   'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'vendor/supabase.js', 'vendor/qrcode.js', 'vendor/figtree/wght.css'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).catch(() => {}).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -20,7 +20,9 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   // Nur eigene Dateien; Datenbank (Supabase) und Kartenkacheln gehen immer direkt ins Netz
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
-  e.respondWith(fetch(req).then((res) => {
+  // no-cache: beim Server nachfragen, ob es etwas Neues gibt. GitHub Pages erlaubt dem Browser sonst,
+  // Dateien 10 Minuten lang ungeprüft weiterzuverwenden – dann mischen sich nach einem Update alte und neue.
+  e.respondWith(fetch(req, { cache: 'no-cache' }).then((res) => {
     if (res.ok) {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(req, copy));
