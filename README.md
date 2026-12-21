@@ -68,8 +68,10 @@ Supabase einmalig einrichten:
 2. Schlüssel erzeugen und das ausgegebene SQL im SQL-Editor ausführen:
    `node scripts/setup-notifications.js https://<projekt>.supabase.co https://<nutzer>.github.io/<repo>/ kontakt@…`
    Damit funktionieren Push und die Glocke. Die Datenbank stößt die Function über `pg_net` an.
-3. Optional E-Mail: kostenloses Konto bei [Brevo](https://www.brevo.com) (300 Mails/Tag), Absenderadresse bestätigen,
-   dann unter *Edge Functions → Secrets* `BREVO_API_KEY` und `MAIL_FROM` (bestätigte Absenderadresse) eintragen.
+3. Optional E-Mail über ein Gmail-Postfach: dort die Bestätigung in zwei Schritten einschalten und ein
+   [App-Passwort](https://myaccount.google.com/apppasswords) erzeugen. Dann in Supabase unter *Edge Functions → Secrets*
+   `SMTP_USER` (Gmail-Adresse) und `SMTP_PASS` (App-Passwort) eintragen. Versand über Port 465
+   (25 und 587 sind in Edge Functions gesperrt). Gmail erlaubt etwa 500 Mails am Tag.
    Ohne diese Werte gibt es nur Push und die Glocke.
 
 ## Lokal ausprobieren

@@ -1,8 +1,9 @@
 // Verschickt neue Benachrichtigungen als Push (Web Push mit eigenen VAPID-Schlüsseln, kein Fremddienst nötig)
-// und – wenn gewünscht und eingerichtet – per E-Mail über Brevo.
+// und – wenn gewünscht und eingerichtet – per E-Mail über ein Postfach (Gmail-SMTP mit App-Passwort).
 // Wird von der Datenbank nach jeder neuen Benachrichtigung angestoßen (Trigger + pg_net).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { sendWebPush, type PushSub as Sub } from './webpush.ts';
+import { sendSmtp } from './smtp.ts';
 
 type Item = { id: number; kind: string; title: string; body: string; url: string | null; email: string | null; name: string; subscriptions: Sub[] };
 
@@ -36,25 +37,23 @@ async function sendPush(cfg: Record<string, string>, sub: Sub, n: Item): Promise
 }
 
 async function sendMail(cfg: Record<string, string>, n: Item): Promise<boolean> {
-  const key = Deno.env.get('BREVO_API_KEY');
-  const from = Deno.env.get('MAIL_FROM');
-  if (!key || !from || !n.email) return false;
+  const user = Deno.env.get('SMTP_USER') || cfg.smtp_user;
+  const pass = Deno.env.get('SMTP_PASS');
+  if (!user || !pass || !n.email) return false;
   const link = cfg.app_url ? new URL((n.url ?? './').replace(/^\.\//, ''), cfg.app_url).href : '';
-  const text = `${n.body}\n\n${link ? `Zur App: ${link}\n\n` : ''}Diese E-Mail kommt vom Elterntaxi Jachenau. Abbestellen: in der App unter Profil → Benachrichtigungen.`;
-  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': key, 'Content-Type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({
-      sender: { email: from, name: Deno.env.get('MAIL_FROM_NAME') ?? 'Elterntaxi Jachenau' },
-      to: [{ email: n.email, name: n.name }],
-      subject: n.title,
-      textContent: text,
-      htmlContent: `<p>${escHtml(n.body).replace(/\n/g, '<br>')}</p>${link ? `<p><a href="${escHtml(link)}">Zur App</a></p>` : ''}
-        <p style="color:#56645d;font-size:12px">Diese E-Mail kommt vom Elterntaxi Jachenau. Abbestellen: in der App unter Profil → Benachrichtigungen.</p>`,
-    }),
-  });
-  if (!res.ok) { console.error('E-Mail', res.status, await res.text()); return false; }
-  return true;
+  const footer = 'Diese E-Mail kommt vom Elterntaxi Jachenau. Abbestellen: in der App unter Profil → Benachrichtigungen.';
+  try {
+    await sendSmtp({
+      from: user, fromName: 'Elterntaxi Jachenau', to: n.email, toName: n.name, subject: n.title,
+      text: `${n.body}\n\n${link ? `Zur App: ${link}\n\n` : ''}${footer}`,
+      html: `<p>${escHtml(n.body).replace(/\n/g, '<br>')}</p>${link ? `<p><a href="${escHtml(link)}">Zur App</a></p>` : ''}
+        <p style="color:#56645d;font-size:12px">${footer}</p>`,
+    }, { host: Deno.env.get('SMTP_HOST') || 'smtp.gmail.com', port: Number(Deno.env.get('SMTP_PORT') || 465), user, pass });
+    return true;
+  } catch (e) {
+    console.error('E-Mail', e);
+    return false;
+  }
 }
 
 Deno.serve(async (req) => {
