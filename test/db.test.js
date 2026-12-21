@@ -163,6 +163,14 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     // Abholbestätigung: nur der Fahrer, Eltern sehen den Stand
     const bk = pb.booked[0].booking_id;
     await rejects(parent('ride_checkin', { p_booking_id: bk, p_step: 'picked_up' }), /Nur der Fahrer/);
+    // Lena braucht einen Kindersitz: erst bestätigen, dann einsteigen
+    assert.deepEqual([mine.driving[0].passengers[0].seat_ok, pb.booked[0].needs_seat], [null, true]);
+    await rejects(driver('ride_checkin', { p_booking_id: bk, p_step: 'picked_up' }), /Kindersitz/);
+    await rejects(parent('confirm_seat', { p_booking_id: bk, p_ok: true }), /nicht gefunden/);
+    await driver('confirm_seat', { p_booking_id: bk, p_ok: false });
+    assert.equal((await parent('my_notifications'))[0].title, 'Kein Kindersitz für Lena');
+    await driver('confirm_seat', { p_booking_id: bk, p_ok: true });
+    assert.equal((await parent('my_rides')).booked[0].seat_ok, true);
     await driver('ride_checkin', { p_booking_id: bk, p_step: 'picked_up' });
     let st = (await parent('my_rides')).booked[0];
     assert.ok(st.picked_up_at && !st.arrived_at);
@@ -396,6 +404,8 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
       p_depart_at: new Date(Date.now() + 27 * 3600e3).toISOString(), p_seats: 3 });
     for (const x of [live, liveBack]) await parent('book_ride', { p_ride_id: x.id, p_child_ids: [lena.id] });
     await rejects(driver('ride_live_status', { p_ride_id: live.id, p_step: 'departed' }), /kurz vor der Abfahrt/);
+    // Je nach Uhrzeit liegen frühere Testbuchungen noch heute: weit genug weg schieben
+    await pg.query(`UPDATE public.rides SET depart_at = depart_at + interval '3 days' WHERE depart_at BETWEEN now() AND now() + interval '24 hours' AND series_id IS NULL`);
     await rejects(parent('report_absent', { p_child_id: lena.id }), /heute in keiner/);
     // beide Fahrten auf "gleich, noch heute" legen
     await pg.query(`UPDATE public.rides SET depart_at = now() + interval '30 seconds' WHERE id = $1`, [live.id]);
@@ -419,6 +429,7 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     await driver('ride_live_status', { p_ride_id: live.id, p_step: 'undo' });
     assert.match((await parent('my_notifications'))[0].title, /doch noch nicht losgefahren/);
     // schon eingestiegen: keine Nachricht mehr und nicht mehr austragbar
+    await driver('confirm_seat', { p_booking_id: liveB.booking_id, p_ok: true });
     await driver('ride_checkin', { p_booking_id: liveB.booking_id, p_step: 'picked_up' });
     assert.equal((await driver('ride_live_status', { p_ride_id: live.id, p_step: 'departed' })).informed, 0);
     await driver('ride_live_status', { p_ride_id: live.id, p_step: 'undo' });
@@ -556,6 +567,7 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     await pg.query(`UPDATE public.rides SET depart_at = now() + interval '20 minutes' WHERE id = $1`, [calRide]);
     let b0 = [await count(parent, 'delay'), await count(ben, 'delay'), await count(parent, 'picked_up'), await count(ben, 'picked_up')];
     await driver('ride_live_status', { p_ride_id: calRide, p_step: 'delay', p_delay: 5 });
+    await driver('confirm_seat', { p_booking_id: calBooking, p_ok: true });
     await driver('ride_checkin', { p_booking_id: calBooking, p_step: 'picked_up' });
     assert.deepEqual([await count(parent, 'delay'), await count(ben, 'delay'), await count(parent, 'picked_up'), await count(ben, 'picked_up')], b0.map((n) => n + 1));
     await driver('ride_checkin', { p_booking_id: calBooking, p_step: 'undo' });
@@ -589,6 +601,96 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     await evi('delete_my_account');
     assert.deepEqual((await ben('me')).children.map((c) => [c.name, c.own]), [['Rosa Mama', true]]);
     assert.deepEqual((await ben('my_rides')).booked.filter((b) => b.ride_id === rosaRide).map((b) => b.child_name), ['Rosa Mama']);
+
+    // Mehr Sicherheit: Fahrzeug, Codewort, erlaubte Fahrer, Ankunftswarnung
+    const inH = (h) => new Date(Date.now() + h * 3600e3).toISOString();
+    await rejects(driver('update_vehicle', { p_model: 'VW Touran' }), /Kennzeichen/);
+    await rejects(driver('update_vehicle', { p_model: 'VW', p_plate: '<b>' }), /gültiges Kennzeichen/);
+    await driver('update_vehicle', { p_model: 'VW Touran', p_color: 'blau', p_plate: 'töl-ab 123' });
+    assert.deepEqual((await driver('me')).vehicle, { model: 'VW Touran', color: 'blau', plate: 'TÖL-AB 123' });
+    // Zweites Elterntaxi
+    const uweId = await signUp('uwe@test.de', { name: 'Uwe Zweit', phone: '+49 170 6666666', is_driver: true });
+    await pg.query(`UPDATE public.profiles SET status = 'active' WHERE id = $1`, [uweId]);
+    const uwe = as(uweId);
+    assert.deepEqual((await parent('list_drivers')).map((d) => d.name).filter((n) => /Max|Uwe/.test(n)), ['Max Fahrer', 'Uwe Zweit']);
+
+    const uweRide = (await uwe('create_ride', { p_from_stop: 'laich', p_to_stop: 'lenggries-schule', p_depart_at: inH(40), p_seats: 3 })).id;
+    const uweRide2 = (await uwe('create_ride', { p_from_stop: 'laich', p_to_stop: 'lenggries-schule', p_depart_at: inH(41), p_seats: 3 })).id;
+    await parent('book_ride', { p_ride_id: uweRide, p_child_ids: [kidId] });
+    assert.match((await uwe('my_notifications'))[0].body, /Lena braucht einen Kindersitz/);
+    const pick = (o) => ({ p_child_id: kidId, p_codeword: 'Murmeltier', p_driver_rule: 'list', p_driver_ids: [maxId], ...o });
+    await rejects(ben('update_child_pickup', pick()), /nicht gefunden/);
+    await rejects(parent('update_child_pickup', pick({ p_driver_ids: [benId] })), /mindestens einen Fahrer/);
+    // schon gebucht bleibt, wird aber zurückgemeldet; der gebuchte Fahrer erfährt vom neuen Codewort, ohne dass es in der Nachricht steht
+    const conf = (await parent('update_child_pickup', pick())).conflicts;
+    assert.deepEqual(conf.map((x) => x.driver_name), ['Uwe Zweit']);
+    assert.match((await uwe('my_notifications'))[0].title, /Codewort für Lena geändert/);
+    assert.ok(!JSON.stringify(await uwe('my_notifications')).includes('Murmeltier'));
+    const uweP = (await uwe('my_rides')).driving.find((x) => x.id === uweRide).passengers[0];
+    assert.equal(uweP.codeword, 'Murmeltier');
+    await parent('cancel_booking', { p_booking_id: uweP.id });
+    assert.ok(!JSON.stringify(await uwe('my_rides')).includes('Murmeltier'), 'ohne Buchung kein Codewort');
+    // Buchen und Gesuche halten sich an die Liste
+    assert.deepEqual((await parent('list_rides')).find((x) => x.id === uweRide2).blocked_children, [kidId]);
+    await rejects(parent('book_ride', { p_ride_id: uweRide2, p_child_ids: [kidId] }), /ausgewählten Fahrern/);
+    await uwe('update_notify_settings', { p_email: false, p_new_rides: true, p_watch_stops: ['laich'] });
+    const uweN = (await uwe('my_notifications')).length;
+    const secReq = (await parent('create_request', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_at: inH(50), p_child_ids: [kidId] })).id;
+    assert.equal((await uwe('my_notifications')).length, uweN, 'nicht erlaubter Fahrer bekommt keine Nachricht');
+    assert.ok(!(await uwe('list_requests')).others.some((x) => x.id === secReq));
+    await rejects(uwe('offer_for_request', { p_request_id: secReq }), /ausgewählten Fahrern/);
+    assert.equal((await driver('list_requests')).others.find((x) => x.id === secReq).child_seats, 1);
+    await parent('withdraw_request', { p_request_id: secReq });
+    // Fremde sehen weder Codewort noch Kennzeichen, auch Admins nicht
+    // (Ben ist bei Max eingebucht und sieht dessen Auto zu Recht)
+    assert.ok(!JSON.stringify([await ben('my_rides'), await ben('me')]).includes('Murmeltier'));
+    for (const who of [a1, uwe]) assert.ok(!/Murmeltier|TÖL-AB/.test(JSON.stringify([await who('list_rides'), await who('my_rides'), await who('list_requests'), await who('me')])));
+    assert.ok(!/Murmeltier|TÖL-AB/.test(JSON.stringify(await a1('admin_overview'))));
+
+    // Fahrzeit: geschätzt oder angegeben; Serie und Rückfahrt übernehmen sie
+    const est = (await parent('list_rides')).find((x) => x.id === uweRide2).travel_min;
+    assert.ok(est >= 20 && est <= 40, `geschätzt ${est}`);
+    await rejects(driver('create_ride', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_at: inH(30), p_seats: 2, p_travel_min: 0 }), /Fahrzeit/);
+    const secRide = (await driver('create_ride', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_at: inH(30), p_seats: 2, p_travel_min: 17 })).id;
+    const secBack = (await driver('create_return_ride', { p_ride_id: secRide, p_depart_at: inH(34) })).id;
+    const secSeries = (await driver('create_series', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_time: '15:30', p_weekdays: all7, p_seats: 2, p_skip_holidays: false, p_travel_min: 22 })).id;
+    const tm = await pg.query('SELECT id, series_id, travel_min FROM public.rides WHERE id = $1 OR series_id = $2', [secBack, secSeries]);
+    assert.ok(tm.rows.length > 10 && tm.rows.every((x) => x.travel_min === (x.series_id ? 22 : 17)));
+    await driver('end_series', { p_series_id: secSeries });
+
+    // Ankunftswarnung: erst 15 Minuten nach der geplanten Ankunft samt Verspätung, genau einmal
+    await parent('book_ride', { p_ride_id: secRide, p_child_ids: [kidId], p_self: true });
+    let secB = (await parent('my_rides')).booked.find((b) => b.ride_id === secRide && b.child_id === kidId);
+    assert.deepEqual([secB.vehicle.plate, secB.travel_min, secB.arrival_missing, secB.codeword], ['TÖL-AB 123', 17, false, 'Murmeltier']);
+    const check = async () => (await pg.query('SELECT public._check_arrivals() n')).rows[0].n;
+    await rejects(parent('_check_arrivals'), /permission denied/);
+    const since = (min) => pg.query('UPDATE public.rides SET depart_at = now() - make_interval(mins => $2), delay_min = 10 WHERE id = $1', [secRide, min]);
+    await check(); // ältere Testfahrten zuerst abarbeiten
+    await since(41); assert.equal(await check(), 0);
+    await since(43); assert.equal(await check(), 1);
+    assert.equal(await check(), 0, 'nur einmal');
+    let sn = (await parent('my_notifications'))[0];
+    assert.deepEqual([sn.kind, sn.title], ['no_arrival', 'Noch keine Ankunftsmeldung für Lena']);
+    assert.match(sn.body, /Einsteigen ist nicht abgehakt/);
+    assert.equal((await driver('my_notifications'))[0].title, 'Ist Lena angekommen?');
+    assert.equal((await parent('my_rides')).booked.find((b) => b.booking_id === secB.booking_id).arrival_missing, true);
+    await driver('ride_checkin', { p_booking_id: secB.booking_id, p_step: 'arrived' });
+    assert.equal((await parent('my_notifications'))[0].kind, 'arrived');
+    assert.equal((await parent('my_rides')).booked.find((b) => b.booking_id === secB.booking_id).arrival_missing, false);
+    assert.equal((await driver('my_rides')).driving.find((x) => x.id === secRide).passengers[0].codeword, null, 'nach der Ankunft nicht mehr sichtbar');
+    // angekommen oder abgesagt: keine Warnung
+    await pg.query('UPDATE public.bookings SET arrival_alert_at = NULL WHERE id = $1', [secB.booking_id]);
+    assert.equal(await check(), 0);
+    await driver('ride_checkin', { p_booking_id: secB.booking_id, p_step: 'undo' });
+    await pg.query(`UPDATE public.rides SET status = 'cancelled' WHERE id = $1`, [secRide]);
+    assert.equal(await check(), 0);
+    // Kindersitz nachträglich nötig -> Fahrer der kommenden Fahrten
+    await parent('update_child_info', { p_child_id: kidId, p_needs_seat: false });
+    await parent('book_ride', { p_ride_id: secBack, p_child_ids: [kidId] });
+    await parent('update_child_info', { p_child_id: kidId, p_needs_seat: true });
+    assert.equal((await driver('my_notifications'))[0].title, 'Lena braucht einen Kindersitz');
+    await parent('update_child_pickup', pick({ p_driver_rule: 'all', p_codeword: '' }));
+    assert.deepEqual((await parent('me')).children.filter((c) => c.id === kidId).map((c) => [c.driver_rule, c.driver_ids, c.codeword]), [['all', [], null]]);
 
     // Konto löschen: Fahrten werden abgesagt, Gebuchte informiert, alles weg
     await rejects(a1('delete_my_account'), /zwei weitere Admins/);

@@ -24,6 +24,9 @@ const KIND: Record<string, { label: string; fg: string; bg: string; cta: string 
   departed: { label: 'Losgefahren', fg: C.sunDark, bg: C.sunLight, cta: 'Fahrt ansehen' },
   delay: { label: 'Live-Status', fg: C.sunDark, bg: C.sunLight, cta: 'Fahrt ansehen' },
   absent: { label: 'Fährt nicht mit', fg: C.red, bg: C.redLight, cta: 'Meine Fahrten öffnen' },
+  no_arrival: { label: 'Ankunft fehlt', fg: C.red, bg: C.redLight, cta: 'Fahrt ansehen' },
+  seat: { label: 'Kindersitz', fg: C.sunDark, bg: C.sunLight, cta: 'Fahrt ansehen' },
+  pickup: { label: 'Abholung', fg: C.brandDark, bg: C.brandLight, cta: 'Ansehen' },
   feedback: { label: 'Feedback', fg: C.brandDark, bg: C.brandLight, cta: 'Feedback ansehen' },
   thanks: { label: 'Dankeschön', fg: C.sunDark, bg: C.sunLight, cta: 'Meine Fahrten öffnen' },
 };

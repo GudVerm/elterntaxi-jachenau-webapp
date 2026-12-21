@@ -25,7 +25,7 @@ async function sendPush(cfg: Record<string, string>, sub: Sub, n: Item): Promise
       privateJwk: JSON.parse(cfg.vapid_private_jwk),
       subject: cfg.vapid_subject || 'mailto:admin@example.org',
       ttl: 12 * 3600,
-      urgency: ['cancelled', 'picked_up', 'arrived', 'removed', 'departed', 'delay', 'absent'].includes(n.kind) ? 'high' : 'normal',
+      urgency: ['cancelled', 'picked_up', 'arrived', 'removed', 'departed', 'delay', 'absent', 'no_arrival', 'seat'].includes(n.kind) ? 'high' : 'normal',
     });
     if (res.status === 404 || res.status === 410) return 'gone';
     if (!res.ok) { console.error('Push', res.status, await res.text()); return 'error'; }

@@ -615,3 +615,28 @@ details.danger-zone summary .icon { width: 1.1em; height: 1.1em; }
 .code-input { display: block; }
 .cal-off { display: flex; align-items: flex-start; gap: .3rem; }
 #twofa .copy-row { margin-top: .75rem; }
+
+/* ---------- Mehr Sicherheit: Fahrzeug, Codewort, Kindersitz, erlaubte Fahrer ---------- */
+.plate { display: inline-block; padding: .05rem .5rem; border: 1.5px solid var(--text); border-radius: 5px; background: #fff; color: #16201b;
+  font-weight: 800; letter-spacing: .04em; white-space: nowrap; }
+.pickup-info { display: flex; flex-wrap: wrap; gap: .5rem 1.1rem; margin-top: .75rem; padding: .65rem .8rem; border-radius: var(--radius-s);
+  background: var(--bg); border: 1px solid var(--line); font-size: .92rem; }
+.pickup-info > span, .codeword, .seat-check > span { display: inline-flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.pickup-info .icon, .codeword .icon, .seat-check > span .icon, .book p .icon { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
+.book p .icon { margin-right: .35rem; }
+.seat-state.ok { color: var(--brand-700); font-weight: 600; }
+.seat-state.no { color: var(--red-600); font-weight: 600; flex-wrap: nowrap !important; }
+.codeword { margin-top: .35rem; font-size: .9rem; }
+.seat-check { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; padding: .6rem .8rem; border-radius: var(--radius-s);
+  background: var(--sun-100); font-size: .92rem; }
+.seat-check > span { flex: 1 1 220px; flex-wrap: nowrap; font-weight: 600; }
+.seat-check.ok { background: var(--brand-50); }
+.seat-check .actions { margin: 0; }
+.ride-foot > .notice { margin: .75rem 0 0; }
+.kid-edit fieldset legend { font-weight: 600; font-size: .92rem; }
+.kid-edit fieldset .check { margin: .5rem 0; }
+.driver-pick { margin: .25rem 0 .75rem 1.9rem; padding-left: .8rem; border-left: 2px solid var(--line); max-height: 260px; overflow-y: auto; }
+.people li.kid .pickup-conflict { flex-basis: 100%; }
+.people .who .codeword strong { display: inline; }
+.book p.muted:has(.icon) { margin-bottom: .75rem; }
+form label > .hint:last-child:not(:nth-child(1)) { margin-left: 0; }
