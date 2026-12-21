@@ -138,11 +138,34 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     assert.equal((await parent('list_rides')).length, 0);
 
     // Fahrer sieht Mitfahrer mit Telefonnummer, Mitfahrer sieht Fahrer-Telefon
+    await rejects(a1('update_child_info', { p_child_id: lena.id, p_notes: 'x' }), /nicht gefunden/);
+    await rejects(parent('update_child_info', { p_child_id: lena.id, p_emergency_phone: 'abc' }), /Notfallkontakt/);
+    await parent('update_child_info', { p_child_id: lena.id, p_needs_seat: true, p_notes: 'Erdnussallergie',
+      p_emergency_name: 'Oma Maria', p_emergency_phone: '+49 8043 123' });
+    const lenaMe = (await parent('me')).children.find((c) => c.id === lena.id);
+    assert.equal(lenaMe.notes, 'Erdnussallergie');
+    assert.equal(lenaMe.needs_seat, true);
     const mine = await driver('my_rides');
+    assert.equal(mine.driving[0].passengers[0].needs_seat, true);
+    assert.equal(mine.driving[0].passengers[0].emergency_phone, '+49 8043 123');
+    // andere freigegebene Nutzer sehen die Hinweise nicht
+    assert.ok(!JSON.stringify(await a1('list_rides')).includes('Erdnuss'));
     assert.equal(mine.driving[0].passengers[0].child_name, 'Lena Mutter');
     assert.equal(mine.driving[0].passengers[0].parent_phone, '+49 170 2222222');
     const pb = await parent('my_rides');
     assert.equal(pb.booked[0].driver_phone, '+49 170 1111111');
+
+    // Abholbestätigung: nur der Fahrer, Eltern sehen den Stand
+    const bk = pb.booked[0].booking_id;
+    await rejects(parent('ride_checkin', { p_booking_id: bk, p_step: 'picked_up' }), /Nur der Fahrer/);
+    await driver('ride_checkin', { p_booking_id: bk, p_step: 'picked_up' });
+    let st = (await parent('my_rides')).booked[0];
+    assert.ok(st.picked_up_at && !st.arrived_at);
+    await driver('ride_checkin', { p_booking_id: bk, p_step: 'arrived' });
+    assert.ok((await driver('my_rides')).driving[0].passengers[0].arrived_at);
+    await driver('ride_checkin', { p_booking_id: bk, p_step: 'undo' });
+    st = (await parent('my_rides')).booked[0];
+    assert.ok(st.picked_up_at && !st.arrived_at);
 
     // Statistik: öffentlich nur Zahlen, Freigegebene sehen Vornamen
     const sGuest = await guest('stats');
@@ -157,8 +180,90 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
 
     // Fahrt absagen -> verschwindet
     await rejects(parent('cancel_ride', { p_ride_id: rideId }), /Nur der Fahrer/);
-    await driver('cancel_ride', { p_ride_id: rideId });
+    await parent('book_ride', { p_ride_id: rideId, p_child_ids: [lena.id] });
+    r = await driver('cancel_ride', { p_ride_id: rideId, p_reason: 'Auto in der Werkstatt' });
+    assert.equal(r.informed, 1);
     assert.equal((await parent('list_rides')).length, 0);
+    const cancelled = (await parent('my_rides')).booked.find((b) => b.ride_id === rideId);
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(cancelled.cancel_reason, 'Auto in der Werkstatt');
+    await rejects(driver('cancel_ride', { p_ride_id: rideId }), /bereits abgesagt/);
+
+    // Wiederkehrende Fahrten: alle Wochentage 12:00, mit und ohne Ferien
+    const all7 = [1, 2, 3, 4, 5, 6, 7];
+    await rejects(driver('create_series', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_time: '12:00', p_weekdays: [], p_seats: 2 }), /Wochentag/);
+    await rejects(parent('create_series', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_time: '12:00', p_weekdays: all7, p_seats: 2 }), /Elterntaxis/);
+    const sA = await driver('create_series', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_time: '12:00',
+      p_weekdays: all7, p_seats: 2, p_skip_holidays: false });
+    assert.ok(sA.rides_created >= 14 && sA.rides_created <= 15, `rides_created=${sA.rides_created}`);
+    await a1('admin_add_holiday', { p_name: 'Testferien', p_start: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10) });
+    await rejects(driver('admin_add_holiday', { p_name: 'x', p_start: '2030-01-01' }), /Nur für Admins/);
+    const { rows: [{ n: holidayDays }] } = await pg.query(`SELECT count(*)::int n FROM public.rides r
+      WHERE r.series_id = $1 AND public._holiday((r.depart_at AT TIME ZONE 'Europe/Berlin')::date) IS NOT NULL`, [sA.id]);
+    assert.ok(holidayDays >= 1);
+    const sB = await driver('create_series', { p_from_stop: 'orth', p_to_stop: 'laich', p_depart_time: '13:00', p_weekdays: all7, p_seats: 2 });
+    assert.equal(sB.rides_created, sA.rides_created - holidayDays);
+    // erneutes Laden legt nichts doppelt an
+    await parent('list_rides'); await driver('my_rides');
+    const series = await driver('my_series');
+    assert.equal(series.length, 2);
+    assert.equal(series.find((x) => x.id === sA.id).upcoming.length, sA.rides_created);
+    assert.ok((await parent('list_rides')).some((x) => x.series_id === sB.id));
+    // einzelnen Termin absagen, dann Serie beenden
+    const first = series.find((x) => x.id === sB.id).upcoming[0];
+    await driver('cancel_ride', { p_ride_id: first.id });
+    await parent('list_rides');
+    assert.equal((await driver('my_series')).find((x) => x.id === sB.id).upcoming[0].status, 'cancelled');
+    await rejects(parent('end_series', { p_series_id: sA.id }), /Nur der Fahrer/);
+    r = await driver('end_series', { p_series_id: sA.id });
+    assert.equal(r.cancelled, sA.rides_created);
+    await driver('end_series', { p_series_id: sB.id });
+    assert.equal((await driver('my_series')).length, 0);
+    assert.ok(!(await parent('list_rides')).some((x) => x.series_id));
+    assert.ok((await parent('holidays')).some((h) => h.name === 'Testferien'));
+
+    // Benachrichtigungen
+    const kinds = async (who) => (await who('my_notifications')).map((n) => n.kind);
+    const dk = await kinds(driver);
+    assert.ok(dk.includes('approved') && dk.includes('booking') && dk.includes('unbooked'), dk.join());
+    const pn = await parent('my_notifications');
+    const pk = pn.map((n) => n.kind);
+    for (const k of ['approved', 'picked_up', 'arrived', 'cancelled', 'new_series']) assert.ok(pk.includes(k), `${k} fehlt: ${pk}`);
+    assert.match(pn.find((n) => n.kind === 'cancelled' && n.body.includes('Werkstatt')).body, /Grund: Auto in der Werkstatt/);
+    assert.match(pn.find((n) => n.kind === 'picked_up').title, /^Lena ist eingestiegen$/);
+    assert.ok(!pk.includes('new_ride'), 'Fahrt Jachenau Post → Schule betrifft Lena (Laich) nicht');
+    // Sammelnachricht beim Beenden einer Serie mit mehreren gebuchten Terminen
+    const sC = await driver('create_series', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_time: '14:00', p_weekdays: all7, p_seats: 3, p_skip_holidays: false });
+    const up = (await driver('my_series')).find((x) => x.id === sC.id).upcoming;
+    await parent('book_ride', { p_ride_id: up[0].id, p_child_ids: [lena.id] });
+    await parent('book_ride', { p_ride_id: up[1].id, p_child_ids: [lena.id] });
+    await driver('end_series', { p_series_id: sC.id });
+    assert.ok((await parent('my_notifications')).some((n) => n.title === '2 Fahrten abgesagt'));
+    // eigene Haltestellen beobachten
+    await parent('update_notify_settings', { p_email: true, p_new_rides: true, p_watch_stops: ['jachenau-post', 'gibtsnicht'] });
+    assert.deepEqual((await parent('me')).notify.watch_stops, ['jachenau-post']);
+    await driver('create_ride', { p_from_stop: 'jachenau-post', p_to_stop: 'lenggries-schule', p_depart_at: depart, p_seats: 2 });
+    assert.equal((await parent('my_notifications'))[0].kind, 'new_ride');
+    assert.ok((await parent('me')).notify.unread > 0);
+    await parent('mark_notifications_read');
+    assert.equal((await parent('me')).notify.unread, 0);
+    // Push-Anmeldung und Abholen durch die Edge Function (nur mit Service-Rolle)
+    await rejects(parent('save_push_subscription', { p_endpoint: 'http://x', p_p256dh: 'a', p_auth: 'b' }), /Ungültige/);
+    await parent('save_push_subscription', { p_endpoint: 'https://push.example/abc', p_p256dh: 'BKey', p_auth: 'auth' });
+    assert.equal((await parent('me')).notify.push_devices, 1);
+    await rejects(parent('_claim_notifications'), /permission denied/);
+    await pg.query(`INSERT INTO private.settings VALUES ('notify_url', 'https://example.invalid/functions/v1/send-notifications')`);
+    await pg.query('BEGIN'); await pg.query('SET LOCAL ROLE service_role');
+    const claimed = (await pg.query('SELECT public._claim_notifications() r')).rows[0].r;
+    const again = (await pg.query('SELECT public._claim_notifications() r')).rows[0].r;
+    await pg.query('COMMIT');
+    const forParent = claimed.filter((n) => n.subscriptions.length);
+    assert.ok(forParent.length > 0);
+    assert.equal(forParent[0].email, 'paula@test.de');
+    assert.equal(forParent[0].subscriptions[0].keys.auth, 'auth');
+    assert.deepEqual(again, []);
+    await parent('delete_push_subscription', { p_endpoint: 'https://push.example/abc' });
+    assert.equal((await parent('me')).notify.push_devices, 0);
 
     // Ablehnung durch einen Admin reicht
     r = await a2('admin_decide', { p_type: 'child', p_id: String(tom.id), p_decision: 'reject', p_comment: 'unklar' });
@@ -173,6 +278,13 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     await a1('admin_disable', { p_type: 'user', p_id: paulaId });
     await rejects(parent('list_rides'), /Bitte anmelden/);
     await rejects(a1('admin_disable', { p_type: 'user', p_id: (await a1('me')).user.id }), /selbst/);
+
+    // Hilfsfunktionen (_…) dürfen über die API nicht aufrufbar sein
+    const { rows: open } = await pg.query(`SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND (has_function_privilege('anon', p.oid, 'execute')
+        OR (p.proname LIKE '\\_%' AND has_function_privilege('authenticated', p.oid, 'execute')))
+        AND p.proname NOT IN ('me', 'stats', 'push_public_key')`);
+    assert.deepEqual(open.map((r) => r.proname), []);
   } finally {
     await pg.end();
     await admin.query(`DROP DATABASE ${dbName}`);

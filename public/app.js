@@ -2,7 +2,7 @@
 
 // ---------- Grundlagen ----------
 const $app = document.getElementById('app');
-const state = { user: null, children: [], stops: [], stopById: {} };
+const state = { user: null, children: [], notify: {}, stops: [], stopById: {} };
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const stopName = (id) => (state.stopById[id] ? state.stopById[id].name : id || '–');
@@ -45,6 +45,12 @@ const ICONS = {
   ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
   key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
   baby: '<path d="M9 12h.01M15 12h.01M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M19 6.3a9 9 0 0 1 1.8 3.9 2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/>',
+  alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4M12 17h.01"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.4 3.6a2 2 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
 };
 const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const emptyState = (ic, title, text = '', action = '') => `<div class="empty">${icon(ic)}<strong>${title}</strong>${text ? `<p>${text}</p>` : ''}${action ? `<p>${action}</p>` : ''}</div>`;
@@ -87,6 +93,7 @@ async function refreshMe() {
   const me = await api('/me');
   state.user = me.user;
   state.children = me.children || [];
+  state.notify = me.notify || {};
 }
 
 // ---------- Navigation ----------
@@ -102,6 +109,7 @@ function renderNav() {
       ...(u.status === 'active' && u.is_driver ? [['#/anbieten', 'Fahrt anbieten', 'Anbieten', 'plus', 'cta']] : []),
       ['#/meine', 'Meine Fahrten', 'Meine', 'calendar'], ['#/route', 'Route & Karte', 'Karte', 'map'], ['#/profil', 'Profil & Kinder', 'Profil', 'user']];
   nav.innerHTML = primary.map(([h, t, , ic]) => `<a class="primary${h === route ? ' active' : ''}" href="${h}"${h === route ? ' aria-current="page"' : ''}>${icon(ic)}${t}</a>`).join('') +
+    (u ? `<a class="extra bell${route === '#/hinweise' ? ' active' : ''}" href="#/hinweise" title="Benachrichtigungen" aria-label="Benachrichtigungen${state.notify.unread ? ` (${state.notify.unread} neu)` : ''}">${icon('bell')}${state.notify.unread ? `<span class="dot">${state.notify.unread > 9 ? '9+' : state.notify.unread}</span>` : ''}<span class="label">Hinweise</span></a>` : '') +
     (u && u.role === 'admin' && u.status === 'active'
       ? `<a class="extra${route === '#/admin' ? ' active' : ''}" href="#/admin" title="Admin-Bereich" aria-label="Admin-Bereich">${icon('shield')}<span class="label">Admin</span></a>` : '') +
     (u ? `<button class="extra" id="logout" type="button" title="Abmelden" aria-label="Abmelden">${icon('logout')}<span class="label">Abmelden</span></button>` : '');
@@ -119,6 +127,7 @@ const routes = {
   '#/route': () => viewRoute(),
   '#/profil': () => viewProfile(),
   '#/admin': () => viewAdmin(),
+  '#/hinweise': () => viewNotifications(),
 };
 
 async function render() {
@@ -132,6 +141,11 @@ async function render() {
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', render);
+// Beim Zurückkehren in die App neue Hinweise zeigen
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !state.user) return;
+  try { await refreshMe(); renderNav(); } catch (e) { /* offline */ }
+});
 
 function pendingNotice() {
   if (state.user && state.user.status === 'pending') {
@@ -312,7 +326,7 @@ function rideCard(r, kids) {
         <div class="actions"><button class="btn" type="submit">Platz buchen</button>
           ${r.i_booked ? '<span class="badge active">Du hast hier schon gebucht</span>' : ''}</div>
       </form>`;
-  return `<article class="card ride">${rideBody(r, seats)}<div class="ride-foot">${foot}</div></article>`;
+  return `<article class="card ride">${rideBody(r, seats, seriesMeta(r))}<div class="ride-foot">${foot}</div></article>`;
 }
 
 // ---------- Fahrt anbieten ----------
@@ -321,15 +335,30 @@ function localInputValue(d) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+const WEEKDAYS = [[1, 'Mo'], [2, 'Di'], [3, 'Mi'], [4, 'Do'], [5, 'Fr'], [6, 'Sa'], [7, 'So']];
+const weekdayText = (days) => {
+  const d = [...days].sort();
+  if (d.join() === '1,2,3,4,5') return 'Mo–Fr';
+  if (d.length === 7) return 'täglich';
+  return d.map((n) => WEEKDAYS[n - 1][1]).join(', ');
+};
+const dateInputValue = (d) => localInputValue(d).slice(0, 10);
+let offerMode = 'once';
+
 function viewOffer() {
   if (state.user.status !== 'active' || !state.user.is_driver) {
     $app.innerHTML = `${pageHead('Fahrt anbieten')}${pendingNotice() || '<div class="card">Dein Konto ist nicht als Elterntaxi freigegeben.</div>'}`;
     return;
   }
   const soon = new Date(Date.now() + 30 * 60e3);
+  const series = offerMode === 'series';
   $app.innerHTML = `
     ${pageHead('Fahrt anbieten', 'In einer Minute eingestellt – andere Eltern sehen sie sofort.')}
     <form class="card" id="offer" style="max-width:640px">
+      <div class="tabs" role="tablist" aria-label="Art der Fahrt">
+        <button type="button" role="tab" data-mode="once" aria-selected="${!series}" class="${series ? '' : 'active'}">Einmalig</button>
+        <button type="button" role="tab" data-mode="series" aria-selected="${series}" class="${series ? 'active' : ''}">Regelmäßig</button>
+      </div>
       <h2>Strecke</h2>
       <div class="route-pick">
         <div class="fields">
@@ -339,18 +368,28 @@ function viewOffer() {
         <button class="icon-btn" type="button" id="swap" title="Richtung tauschen" aria-label="Richtung tauschen">${icon('swap')}</button>
       </div>
       <h2>Wann & wie viele?</h2>
+      ${series ? `
+      <fieldset><legend class="small muted">An welchen Tagen?</legend>
+        <div class="chips weekdays">${WEEKDAYS.map(([n, t]) => `<label class="chip"><input type="checkbox" name="wd_${n}"${n <= 5 ? ' checked' : ''}><span>${t}</span></label>`).join('')}</div>
+      </fieldset>
       <div class="grid two">
-        <label>Abfahrt<input type="datetime-local" name="depart_at" value="${localInputValue(soon)}" required></label>
-        <label>Freie Plätze
-          <div class="stepper"><button class="icon-btn" type="button" data-step="-1" aria-label="Ein Platz weniger">−</button>
-            <input type="number" name="seats" min="1" max="8" value="3" inputmode="numeric" required>
-            <button class="icon-btn" type="button" data-step="1" aria-label="Ein Platz mehr">+</button></div></label>
+        <label>Abfahrt um<input type="time" name="depart_time" value="07:15" required></label>
+        ${seatStepper()}
+        <label>Ab<input type="date" name="starts_on" value="${dateInputValue(new Date())}" required></label>
+        <label>Bis <span class="hint">optional</span><input type="date" name="ends_on"></label>
       </div>
+      <label class="check"><input type="checkbox" name="skip_holidays" checked> <span>In den Schulferien und an Feiertagen (Bayern) nicht fahren</span></label>
+      <p class="muted small">Die einzelnen Fahrten erscheinen jeweils 14 Tage im Voraus in der Übersicht. Einzelne Tage kannst du unter „Meine Fahrten“ absagen.</p>`
+    : `<div class="grid two">
+        <label>Abfahrt<input type="datetime-local" name="depart_at" value="${localInputValue(soon)}" required></label>
+        ${seatStepper()}
+      </div>`}
       <label>Hinweis <span class="hint">optional</span><input name="note" maxlength="300" placeholder="z. B. Kindersitz vorhanden, Treffpunkt am Wartehäuschen"></label>
       <p class="error" role="alert"></p>
-      <div class="form-actions"><button class="btn" type="submit">Fahrt einstellen</button></div>
+      <div class="form-actions"><button class="btn" type="submit">${series ? 'Regelmäßige Fahrt einstellen' : 'Fahrt einstellen'}</button></div>
     </form>`;
   const f = document.getElementById('offer');
+  f.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { offerMode = b.dataset.mode; viewOffer(); }));
   document.getElementById('swap').addEventListener('click', () => {
     const a = f.from_stop.value; f.from_stop.value = f.to_stop.value; f.to_stop.value = a;
   });
@@ -358,37 +397,107 @@ function viewOffer() {
     f.seats.value = Math.min(8, Math.max(1, Number(f.seats.value || 0) + Number(b.dataset.step)));
   }));
   bindForm(f, async (d) => {
-    await api('/rides', { method: 'POST', body: { ...d, seats: Number(d.seats), depart_at: new Date(d.depart_at).toISOString() } });
-    toast('Fahrt eingestellt.');
+    if (series) {
+      const weekdays = WEEKDAYS.map(([n]) => n).filter((n) => d[`wd_${n}`]);
+      const res = await api('/series', { method: 'POST', body: { from_stop: d.from_stop, to_stop: d.to_stop, depart_time: d.depart_time,
+        weekdays, seats: Number(d.seats), note: d.note, skip_holidays: !!d.skip_holidays, starts_on: d.starts_on, ends_on: d.ends_on } });
+      toast(`Regelmäßige Fahrt eingestellt – ${res.rides_created} ${res.rides_created === 1 ? 'Termin ist' : 'Termine sind'} schon buchbar.`);
+    } else {
+      await api('/rides', { method: 'POST', body: { ...d, seats: Number(d.seats), depart_at: new Date(d.depart_at).toISOString() } });
+      toast('Fahrt eingestellt.');
+    }
     location.hash = '#/meine';
   });
+}
+
+function seatStepper() {
+  return `<label>Freie Plätze
+    <div class="stepper"><button class="icon-btn" type="button" data-step="-1" aria-label="Ein Platz weniger">−</button>
+      <input type="number" name="seats" min="1" max="8" value="3" inputmode="numeric" required>
+      <button class="icon-btn" type="button" data-step="1" aria-label="Ein Platz mehr">+</button></div></label>`;
+}
+
+// Hinweise und Notfallkontakt eines Kindes (nur für Eltern und den jeweiligen Fahrer)
+function childInfo(c) {
+  const parts = [];
+  if (c.needs_seat) parts.push(`<span class="badge pending">${icon('alert')}Kindersitz nötig</span>`);
+  if (c.notes) parts.push(`<span class="child-note">${icon('note')}${esc(c.notes)}</span>`);
+  if (c.emergency_phone) {
+    parts.push(`<span class="child-note">${icon('phone')}Notfall: ${esc(c.emergency_name || 'Kontakt')} · <a href="${telHref(c.emergency_phone)}">${esc(c.emergency_phone)}</a></span>`);
+  }
+  return parts.length ? `<div class="child-info">${parts.join('')}</div>` : '';
+}
+
+// Abholbestätigung: Fahrer hakt ab, Eltern sehen den Stand
+function checkinState(b) {
+  if (b.arrived_at) return `<span class="checkin done">${icon('check')}Angekommen um ${esc(fmtClock(b.arrived_at))}</span>`;
+  if (b.picked_up_at) return `<span class="checkin on">${icon('car')}Eingestiegen um ${esc(fmtClock(b.picked_up_at))}</span>`;
+  return '';
+}
+function checkinButtons(p) {
+  const step = p.arrived_at ? 'done' : p.picked_up_at ? 'on' : 'none';
+  return `<div class="checkin-btns" role="group" aria-label="Abholbestätigung">
+    <button type="button" class="btn small ${step === 'none' ? '' : 'ghost'}" data-checkin="${step === 'none' ? 'picked_up' : 'undo'}" data-id="${p.id}"
+      ${step === 'done' ? 'disabled' : ''} title="${step === 'none' ? 'Als eingestiegen markieren' : 'Zurücknehmen'}">${icon(step === 'none' ? 'car' : 'check')}Eingestiegen</button>
+    <button type="button" class="btn small ${step === 'done' ? 'ghost' : 'secondary'}" data-checkin="${step === 'done' ? 'undo' : 'arrived'}" data-id="${p.id}">
+      ${icon('check')}Angekommen</button>
+  </div>`;
+}
+
+const seriesMeta = (r) => (r.series_id ? `<span class="badge">${icon('repeat')}regelmäßig</span>` : '');
+
+function seriesCard(x) {
+  const until = x.ends_on ? ` · bis ${new Date(x.ends_on).toLocaleDateString('de-DE')}` : '';
+  const dates = x.upcoming.map((r) => {
+    const label = shortDay(r.depart_at);
+    const info = r.status === 'cancelled' ? 'fällt aus' : r.booked ? `${r.booked} gebucht` : 'frei';
+    return r.status === 'open'
+      ? `<button type="button" class="date-chip${r.booked ? ' booked' : ''}" data-skip="${r.id}" data-label="${esc(label)}" title="Diesen Termin absagen">
+          <strong>${esc(label)}</strong><small>${esc(info)}</small></button>`
+      : `<span class="date-chip off"><strong>${esc(label)}</strong><small>${esc(info)}</small></span>`;
+  }).join('');
+  return `<article class="card ride">
+    ${rideBody({ ...x, depart_at: `2000-01-01T${x.depart_time}`, driver_name: '' },
+      `<div class="seats"><strong>${x.seats} Plätze</strong><small>pro Fahrt</small></div>`,
+      `<span>${icon('repeat')}${esc(weekdayText(x.weekdays))}${esc(until)}</span>${x.skip_holidays ? `<span>${icon('sun')}nicht in den Ferien</span>` : ''}`)}
+    <div class="ride-foot">
+      <p class="small muted">Nächste Termine – antippen, um einen Tag abzusagen:</p>
+      <div class="date-chips">${dates || '<span class="small muted">In den nächsten 14 Tagen keine Termine (Ferien?).</span>'}</div>
+      <div class="form-actions"><button class="btn danger small" data-endseries="${x.id}">${icon('ban')}Regelmäßige Fahrt beenden</button></div>
+    </div></article>`;
 }
 
 // ---------- Meine Fahrten ----------
 async function viewMine() {
   if (state.user.status !== 'active') { $app.innerHTML = `${pageHead('Meine Fahrten')}${pendingNotice()}`; return; }
-  const my = await api('/my');
+  const [my, series] = await Promise.all([api('/my'), state.user.is_driver ? api('/series') : []]);
   const dayMeta = (iso) => `<span>${icon('calendar')}${esc(shortDay(iso))}</span>`;
   $app.innerHTML = `
     ${pageHead('Meine Fahrten')}
+    ${series.length ? `<h2 class="section-label">${icon('repeat')}Regelmäßige Fahrten</h2>${series.map(seriesCard).join('')}` : ''}
     <h2 class="section-label">${icon('steering')}Ich fahre</h2>
     ${my.driving.length ? my.driving.map((r) => `<article class="card ride">
       ${rideBody({ ...r, driver_name: '' }, `<div class="seats">${seatDots(r.seats - r.booked, r.seats)}<strong>${r.seats - r.booked} frei</strong><small>${r.booked} von ${r.seats} belegt</small></div>`,
-        dayMeta(r.depart_at) + (r.status === 'cancelled' ? badge('cancelled') : ''))}
+        dayMeta(r.depart_at) + seriesMeta(r) + (r.status === 'cancelled' ? badge('cancelled') : ''))}
       <div class="ride-foot">
-        ${r.passengers.length ? `<ul class="people">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
-          <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span></div>
+        ${r.passengers.length ? `<ul class="people pax">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
+          <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) : ''}
+            ${checkinState(p)}</div>
           <div class="acts"><a class="icon-btn" href="${telHref(p.parent_phone)}" aria-label="${esc(p.parent_name)} anrufen">${icon('phone')}</a>
-          ${r.status === 'open' ? `<button class="icon-btn danger" data-unbook="${p.id}" aria-label="${esc(p.child_name || p.parent_name)} entfernen" title="Entfernen">${icon('x')}</button>` : ''}</div></li>`).join('')}</ul>`
+          ${r.status === 'open' ? `<button class="icon-btn danger" data-unbook="${p.id}" aria-label="${esc(p.child_name || p.parent_name)} entfernen" title="Entfernen">${icon('x')}</button>` : ''}</div>
+          ${r.checkin_open ? checkinButtons(p) : ''}</li>`).join('')}</ul>`
           : '<p class="small muted">Noch niemand eingebucht.</p>'}
-        ${r.status === 'open' ? `<div class="form-actions"><button class="btn danger small" data-cancel="${r.id}">${icon('ban')}Fahrt absagen</button></div>` : ''}
+        ${r.status === 'open' ? `<div class="form-actions"><button class="btn danger small" data-cancel="${r.id}" data-booked="${r.booked}">${icon('ban')}Fahrt absagen</button></div>` : ''}
       </div></article>`).join('')
       : emptyState('steering', 'Keine anstehenden Fahrten', '', state.user.is_driver ? `<a class="btn secondary" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : '')}
     <h2 class="section-label">${icon('calendar')}Ich bin eingebucht</h2>
     ${my.booked.length ? my.booked.map((b) => `<article class="card ride">
-      ${rideBody(b, '', dayMeta(b.depart_at) + (b.status === 'cancelled' ? badge('cancelled') : ''))}
+      ${rideBody(b, '', dayMeta(b.depart_at) + seriesMeta(b) + (b.status === 'cancelled' ? badge('cancelled') : ''))}
+      ${b.status === 'cancelled' ? `<div class="notice cancel-note">${icon('ban')}<div><strong>Diese Fahrt wurde abgesagt.</strong>
+        <p>${b.cancel_reason ? `Grund: „${esc(b.cancel_reason)}“` : 'Bitte kläre mit dem Fahrer, wie dein Kind jetzt hinkommt.'}</p></div></div>` : ''}
       <div class="ride-foot"><ul class="people"><li>${avatar(b.child_name || state.user.name)}
-        <div class="who"><strong>${esc(b.child_name || 'ich selbst')}</strong><span>Fahrer/in: ${esc(b.driver_name)} · <span class="nowrap">${esc(b.driver_phone)}</span></span></div>
+        <div class="who"><strong>${esc(b.child_name || 'ich selbst')}</strong><span>Fahrer/in: ${esc(b.driver_name)} · <span class="nowrap">${esc(b.driver_phone)}</span></span>
+          ${checkinState(b)}</div>
         <div class="acts"><a class="icon-btn" href="${telHref(b.driver_phone)}" aria-label="${esc(b.driver_name)} anrufen">${icon('phone')}</a>
         ${b.status === 'open' ? `<button class="icon-btn danger" data-unbook="${b.booking_id}" aria-label="Buchung stornieren" title="Buchung stornieren">${icon('x')}</button>` : ''}</div></li></ul></div>
     </article>`).join('') : emptyState('calendar', 'Keine Buchungen', 'Freie Plätze findest du unter „Fahrten“.', `<a class="btn secondary" href="#/">${icon('car')}Fahrten ansehen</a>`)}`;
@@ -396,9 +505,24 @@ async function viewMine() {
     if (!confirm('Buchung wirklich stornieren?')) return;
     try { await api(`/bookings/${b.dataset.unbook}`, { method: 'DELETE' }); toast('Buchung storniert.'); viewMine(); } catch (e) { toast(e.message); }
   }));
+  $app.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`Fahrt am ${b.dataset.label} absagen?`)) return;
+    try { await api(`/rides/${b.dataset.skip}/cancel`, { method: 'POST', body: {} }); toast('Termin abgesagt.'); viewMine(); } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-endseries]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Regelmäßige Fahrt beenden? Alle kommenden Termine werden abgesagt.')) return;
+    try { await api(`/series/${b.dataset.endseries}/end`, { method: 'POST' }); toast('Regelmäßige Fahrt beendet.'); viewMine(); } catch (e) { toast(e.message); }
+  }));
   $app.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm('Fahrt wirklich absagen? Bitte informiere die eingebuchten Eltern telefonisch.')) return;
-    try { await api(`/rides/${b.dataset.cancel}/cancel`, { method: 'POST' }); toast('Fahrt abgesagt.'); viewMine(); } catch (e) { toast(e.message); }
+    const n = Number(b.dataset.booked);
+    const reason = prompt(n
+      ? `Fahrt absagen? ${n === 1 ? 'Die eingebuchte Familie wird' : `Die ${n} eingebuchten Familien werden`} informiert.\n\nGrund (optional):`
+      : 'Fahrt absagen?\n\nGrund (optional):', '');
+    if (reason === null) return;
+    try { await api(`/rides/${b.dataset.cancel}/cancel`, { method: 'POST', body: { reason } }); toast('Fahrt abgesagt.'); viewMine(); } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-checkin]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/bookings/${b.dataset.id}/checkin`, { method: 'POST', body: { step: b.dataset.checkin } }); viewMine(); } catch (e) { toast(e.message); }
   }));
 }
 
@@ -455,9 +579,24 @@ function viewProfile() {
     </div>
     <h2 class="section-label">${icon('baby')}Meine Kinder</h2>
     ${state.children.length ? `<div class="card"><ul class="people">
-      ${state.children.map((c) => `<li>${avatar(c.name)}<div class="who"><strong>${esc(c.name)}</strong>
-        <span>${[c.school_class, c.home_stop ? `Einstieg: ${stopName(c.home_stop)}` : ''].filter(Boolean).map(esc).join(' · ') || 'keine weiteren Angaben'}</span></div>${badge(c.status)}</li>`).join('')}
+      ${state.children.map((c) => `<li class="kid">${avatar(c.name)}<div class="who"><strong>${esc(c.name)}</strong>
+        <span>${[c.school_class, c.home_stop ? `Einstieg: ${stopName(c.home_stop)}` : ''].filter(Boolean).map(esc).join(' · ') || 'keine weiteren Angaben'}</span>
+        ${childInfo(c)}</div>${badge(c.status)}
+        ${['pending', 'active'].includes(c.status) ? `<details class="kid-edit"><summary>${icon('edit')}Hinweise & Notfallkontakt</summary>
+          <form data-kid="${c.id}">
+            <p class="muted small">Sieht nur der Fahrer, bei dem ${esc(c.name.split(' ')[0])} eingebucht ist.</p>
+            <label class="check"><input type="checkbox" name="needs_seat"${c.needs_seat ? ' checked' : ''}> <span>Braucht einen Kindersitz / eine Sitzerhöhung</span></label>
+            <label>Hinweise für den Fahrer <span class="hint">optional</span><input name="notes" maxlength="300" value="${esc(c.notes || '')}" placeholder="z. B. Allergie, wird an der Haltestelle abgeholt"></label>
+            <div class="grid two">
+              <label>Notfallkontakt <span class="hint">Name</span><input name="emergency_name" maxlength="100" value="${esc(c.emergency_name || '')}" placeholder="z. B. Oma Maria"></label>
+              <label>Telefon Notfallkontakt<input name="emergency_phone" type="tel" value="${esc(c.emergency_phone || '')}" placeholder="+49 …"></label>
+            </div>
+            <p class="error" role="alert"></p>
+            <div class="form-actions"><button class="btn small" type="submit">Speichern</button></div>
+          </form></details>` : ''}</li>`).join('')}
       </ul></div>` : emptyState('baby', 'Noch keine Kinder hinterlegt', 'Füge unten dein erstes Kind hinzu.')}
+    ${notifyCard()}
+    ${installCard()}
     <div class="grid two" style="margin-top:1.5rem">
       <form class="card" id="kid">
         <h2>Kind hinzufügen</h2>
@@ -477,7 +616,15 @@ function viewProfile() {
       </form>
     </div>
     <div class="form-actions" style="margin-top:1rem"><button class="btn ghost" type="button" id="logout2">${icon('logout')}Abmelden</button></div>`;
+  bindInstall();
+  bindNotifyCard();
   document.getElementById('logout2').addEventListener('click', () => document.getElementById('logout').click());
+  $app.querySelectorAll('form[data-kid]').forEach((f) => bindForm(f, async (d) => {
+    await api(`/children/${f.dataset.kid}/info`, { method: 'POST', body: { ...d, needs_seat: !!d.needs_seat } });
+    await refreshMe();
+    toast('Gespeichert.');
+    viewProfile();
+  }));
   bindForm(document.getElementById('kid'), async (d) => {
     await api('/children', { method: 'POST', body: d });
     await refreshMe();
@@ -495,7 +642,7 @@ function viewProfile() {
 let adminTab = 'offen';
 async function viewAdmin() {
   if (state.user.role !== 'admin') { location.hash = '#/'; return; }
-  const o = await api('/admin/overview');
+  const [o, holidays] = await Promise.all([api('/admin/overview'), adminTab === 'ferien' ? api('/holidays') : []]);
   const pendU = o.users.filter((u) => u.status === 'pending');
   const pendC = o.children.filter((c) => c.status === 'pending');
   const parents = o.users.filter((u) => u.status !== 'rejected' && u.status !== 'disabled');
@@ -550,11 +697,30 @@ async function viewAdmin() {
         </div>
         <p class="error" role="alert"></p><div class="form-actions"><button class="btn" type="submit">Anlegen (1. Freigabe)</button></div></form>
       <h2>Alle Kinder <span class="muted">(${o.children.length})</span></h2>${o.children.map(childCard).join('')}`,
+    ferien: () => {
+      const d = (x) => new Date(x).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+      return `<div class="notice">${icon('sun')}<div><strong>Ferienkalender Bayern</strong>
+        <p>An diesen Tagen fallen regelmäßige Fahrten automatisch aus (wenn der Fahrer das so eingestellt hat).
+        Bitte bei neuen Schuljahren die Termine vom Kultusministerium prüfen und ergänzen.</p></div></div>
+      <form class="card" id="newholiday"><h2>Ferien oder freien Tag eintragen</h2>
+        <div class="grid two">
+          <label>Bezeichnung<input name="name" required placeholder="z. B. Herbstferien, Schulfrei"></label>
+          <span></span>
+          <label>Von<input type="date" name="start_date" required></label>
+          <label>Bis <span class="hint">leer = nur ein Tag</span><input type="date" name="end_date"></label>
+        </div>
+        <p class="error" role="alert"></p><div class="form-actions"><button class="btn" type="submit">${icon('plus')}Eintragen</button></div></form>
+      <h2>Kommende Ferien & Feiertage <span class="muted">(${holidays.length})</span></h2>
+      <div class="card"><ul class="holiday-list people">${holidays.map((h) => `<li><div class="who"><strong>${esc(h.name)}</strong>
+        <span>${esc(d(h.start_date))}${h.end_date !== h.start_date ? ` – ${esc(d(h.end_date))}` : ''}</span></div>
+        <button class="icon-btn danger" data-delholiday="${h.id}" aria-label="${esc(h.name)} löschen" title="Löschen">${icon('x')}</button></li>`).join('')
+        || '<li class="muted">Keine Einträge.</li>'}</ul></div>`;
+    },
   };
 
   const open = pendU.length + pendC.length;
   $app.innerHTML = `${pageHead('Admin-Bereich')}
-    <div class="tabs" role="tablist">${[['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder']]
+    <div class="tabs" role="tablist">${[['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder'], ['ferien', 'Ferien']]
       .map(([k, t]) => `<button role="tab" aria-selected="${k === adminTab}" data-tab="${k}" class="${k === adminTab ? 'active' : ''}">${t}</button>`).join('')}</div>
     <div id="tab" role="tabpanel">${tabs[adminTab]()}</div>`;
 
@@ -577,12 +743,151 @@ async function viewAdmin() {
     toast('Angelegt. Ein zweiter Admin muss noch freigeben.');
     viewAdmin();
   });
+  $app.querySelectorAll('[data-delholiday]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Eintrag löschen?')) return;
+    try { await api(`/admin/holidays/${b.dataset.delholiday}`, { method: 'DELETE' }); toast('Gelöscht.'); viewAdmin(); } catch (e) { toast(e.message); }
+  }));
+  const nh = document.getElementById('newholiday');
+  if (nh) bindForm(nh, async (d) => {
+    await api('/admin/holidays', { method: 'POST', body: d });
+    toast('Eingetragen.');
+    viewAdmin();
+  });
   const nc = document.getElementById('newchild');
   if (nc) bindForm(nc, async (d) => {
     await api('/admin/children', { method: 'POST', body: d });
     toast('Angelegt. Ein zweiter Admin muss noch freigeben.');
     viewAdmin();
   });
+}
+
+// ---------- Benachrichtigungen ----------
+async function viewNotifications() {
+  const list = await api('/notifications');
+  const when = (iso) => {
+    const d = new Date(iso); const min = Math.round((Date.now() - d) / 60e3);
+    if (min < 1) return 'gerade eben';
+    if (min < 60) return `vor ${min} Min.`;
+    if (dayKey(d) === dayKey(new Date())) return `heute, ${fmtClock(iso)}`;
+    return `${shortDay(iso)}, ${fmtClock(iso)}`;
+  };
+  const KIND_ICON = { booking: 'userPlus', unbooked: 'x', removed: 'x', cancelled: 'ban', new_ride: 'car', new_series: 'repeat',
+    picked_up: 'car', arrived: 'check', approved: 'shield' };
+  $app.innerHTML = `${pageHead('Benachrichtigungen', '', `<a class="btn ghost" href="#/profil">${icon('bell')}Einstellungen</a>`)}
+    ${list.length ? `<div class="card"><ul class="people notif-list">${list.map((n) => `<li class="${n.read ? '' : 'unread'} k-${esc(n.kind)}">
+      <span class="avatar notif-ic" aria-hidden="true">${icon(KIND_ICON[n.kind] || 'bell')}</span>
+      <a class="who" href="${esc(n.url || '#/meine')}"><strong>${esc(n.title)}</strong><span class="pre">${esc(n.body)}</span>
+      <small class="muted">${esc(when(n.created_at))}</small></a></li>`).join('')}</ul></div>`
+    : emptyState('bell', 'Noch keine Benachrichtigungen', 'Hier erscheint, wenn jemand bei dir bucht, eine Fahrt abgesagt wird oder dein Kind angekommen ist.')}`;
+  if (state.notify.unread) {
+    await api('/notifications/read', { method: 'POST' });
+    state.notify.unread = 0;
+    renderNav();
+  }
+}
+
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const swReady = () => Promise.race([navigator.serviceWorker.ready,
+  new Promise((_, rej) => setTimeout(() => rej(new Error('Die App konnte im Hintergrund nicht starten. Bitte Seite neu laden.')), 8000))]);
+function b64ToBytes(b64) {
+  const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+async function currentPush() {
+  if (!pushSupported() || Notification.permission !== 'granted') return null;
+  try { return await (await swReady()).pushManager.getSubscription(); } catch (e) { return null; }
+}
+async function enablePush() {
+  const key = await api('/push/key');
+  if (!key) throw new Error('Push ist auf dem Server noch nicht eingerichtet.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Benachrichtigungen sind für diese Seite blockiert. Bitte in den Browser-Einstellungen erlauben.');
+  const reg = await swReady();
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  const j = sub.toJSON();
+  await api('/push', { method: 'POST', body: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: navigator.userAgent } });
+}
+async function disablePush() {
+  const sub = await currentPush();
+  if (!sub) return;
+  await api('/push/delete', { method: 'POST', body: { endpoint: sub.endpoint } });
+  await sub.unsubscribe();
+}
+
+function notifyCard() {
+  const n = state.notify;
+  const kidStops = [...new Set(state.children.filter((c) => c.home_stop && c.status === 'active').map((c) => c.home_stop))];
+  const watch = n.watch_stops || kidStops;
+  return `<form class="card" id="notify"><h2>${icon('bell')} Benachrichtigungen</h2>
+    <p class="muted small">Du bekommst eine Nachricht, wenn jemand bei dir bucht oder storniert, eine gebuchte Fahrt abgesagt wird
+      und wenn dein Kind eingestiegen und angekommen ist.</p>
+    <div class="push-row" id="pushrow"><div><strong>Push auf diesem Gerät</strong><span class="small muted" id="pushstate">wird geprüft …</span></div>
+      <button class="btn small secondary" type="button" id="pushbtn" hidden></button></div>
+    <label class="check"><input type="checkbox" name="email"${n.email ? ' checked' : ''}> <span>Zusätzlich per E-Mail an ${esc(state.user.email)}</span></label>
+    <label class="check"><input type="checkbox" name="new_rides"${n.new_rides !== false ? ' checked' : ''}> <span>Bei neuen Fahrten an diesen Haltestellen:</span></label>
+    <details class="stop-pick"${watch.length ? '' : ' open'}><summary>${watch.length ? esc(watch.map(stopName).join(', ')) : 'Haltestellen wählen'}</summary>
+      <div class="chips">${state.stops.map((st) => `<label class="chip"><input type="checkbox" name="w_${esc(st.id)}"${watch.includes(st.id) ? ' checked' : ''}><span>${esc(st.name)}</span></label>`).join('')}</div>
+    </details>
+    <p class="error" role="alert"></p>
+    <div class="form-actions"><button class="btn small" type="submit">Speichern</button></div></form>`;
+}
+
+async function bindNotifyCard() {
+  const f = document.getElementById('notify');
+  if (!f) return;
+  bindForm(f, async (d) => {
+    const watch = Object.keys(d).filter((k) => k.startsWith('w_')).map((k) => k.slice(2));
+    await api('/notify-settings', { method: 'POST', body: { email: !!d.email, new_rides: !!d.new_rides, watch_stops: watch } });
+    await refreshMe();
+    toast('Einstellungen gespeichert.');
+  });
+  const st = document.getElementById('pushstate'); const btn = document.getElementById('pushbtn');
+  const show = (text, label) => { st.textContent = text; btn.hidden = !label; if (label) btn.textContent = label; };
+  if (!pushSupported()) {
+    return show(isIOS() && !isStandalone() ? 'Auf dem iPhone erst die App zum Home-Bildschirm hinzufügen (siehe unten), dann hier einschalten.'
+      : 'Dieser Browser unterstützt keine Push-Nachrichten.', '');
+  }
+  const refresh = async () => {
+    const sub = await currentPush();
+    if (Notification.permission === 'denied') show('Im Browser blockiert. Bitte in den Einstellungen der Seite erlauben.', '');
+    else if (sub) show('Eingeschaltet', 'Ausschalten');
+    else show('Aus', 'Einschalten');
+  };
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      if (await currentPush()) { await disablePush(); toast('Push ausgeschaltet.'); } else { await enablePush(); toast('Push eingeschaltet.'); }
+    } catch (e) { toast(e.message); }
+    btn.disabled = false;
+    refresh();
+  });
+  refresh();
+}
+
+// ---------- Als App installieren (PWA) ----------
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function installCard() {
+  if (isStandalone()) return '';
+  const how = isIOS()
+    ? '<ol class="steps small"><li><span>In Safari unten auf <strong>Teilen</strong> tippen (Quadrat mit Pfeil).</span></li><li><span><strong>Zum Home-Bildschirm</strong> wählen.</span></li><li><span>Die App vom Home-Bildschirm aus öffnen – erst dann gehen auch Benachrichtigungen.</span></li></ol>'
+    : installPrompt ? '<button class="btn secondary" type="button" id="install">Jetzt installieren</button>'
+      : '<p class="small muted">Im Browser-Menü (⋮) „App installieren“ bzw. „Zum Startbildschirm hinzufügen“ wählen.</p>';
+  return `<div class="card install"><img src="icons/icon-192.png" alt="" width="56" height="56">
+    <div><h2>Elterntaxi als App</h2><p class="muted small">Mit eigenem Symbol auf dem Startbildschirm – schneller da und mit Benachrichtigungen.</p>${how}</div></div>`;
+}
+
+function bindInstall() {
+  const b = document.getElementById('install');
+  if (b) b.addEventListener('click', async () => { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); });
+}
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
 
 // ---------- Start ----------

@@ -18,6 +18,7 @@
   },
   "private": true,
   "devDependencies": {
+    "http_ece": "^1.2.3",
     "pg": "^8.23.1"
   }
 }
