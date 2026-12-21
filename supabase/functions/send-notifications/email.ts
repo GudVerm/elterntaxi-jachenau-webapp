@@ -20,6 +20,8 @@ const KIND: Record<string, { label: string; fg: string; bg: string; cta: string 
   picked_up: { label: 'Eingestiegen', fg: C.sunDark, bg: C.sunLight, cta: 'Fahrt ansehen' },
   arrived: { label: 'Angekommen', fg: C.brandDark, bg: C.brandLight, cta: 'Fahrt ansehen' },
   approved: { label: 'Freigegeben', fg: C.brandDark, bg: C.brandLight, cta: 'Zur App' },
+  return_ride: { label: 'Rückfahrt', fg: C.brandDark, bg: C.brandLight, cta: 'Rückfahrt buchen' },
+  thanks: { label: 'Dankeschön', fg: C.sunDark, bg: C.sunLight, cta: 'Meine Fahrten öffnen' },
 };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));

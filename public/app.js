@@ -52,6 +52,10 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   qr: '<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3M21 21v.01M12 7v3a2 2 0 0 1-2 2H7M3 12h.01M12 3h.01M12 16v.01M16 12h1M21 12v.01M12 21v-1"/>',
+  heart: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/>',
+  back: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  snow: '<path d="M2 12h20M12 2v20m-8-8 2-2-2-2m16 4-2-2 2-2M10 4l2 2 2-2m-4 16 2-2 2 2"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"/>',
   edit: '<path d="M12 20h9"/><path d="M16.4 3.6a2 2 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
 };
 const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -305,6 +309,7 @@ async function viewRides() {
   $app.innerHTML = `
     ${pageHead('Freie Plätze', 'Nur Autos mit freien Plätzen – ist eins voll, verschwindet es aus der Liste.',
       `<div class="row">${searchBtn}${state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : ''}</div>`)}
+    <div data-weather></div>
     ${rides.length ? groupByDay(rides, (r) => rideCard(r, kids))
       : emptyState('car', 'Gerade keine freien Plätze', 'Sobald jemand eine Fahrt einstellt, erscheint sie hier. Oder sag Bescheid, wann ihr wohin müsst:',
         `${searchBtn}${state.user.is_driver ? ` <a class="btn" href="#/anbieten">${icon('plus')}Selbst eine Fahrt anbieten</a>` : ''}`)}
@@ -312,6 +317,7 @@ async function viewRides() {
     ${reqs.others.length ? `<h2 class="section-label requests-head">${icon('search')}Gesucht – kannst du mitnehmen?
       <span class="count">${reqs.others.length}</span></h2>${groupByDay(reqs.others, requestCard)}` : ''}`;
   bindRequestCards(viewRides);
+  showWeather();
   $app.querySelectorAll('form.book').forEach((f) => {
     const btn = f.querySelector('button[type=submit]');
     const update = () => {
@@ -488,15 +494,20 @@ async function viewMine() {
   if (state.user.status !== 'active') { $app.innerHTML = `${pageHead('Meine Fahrten')}${pendingNotice()}`; return; }
   const [my, series, reqs] = await Promise.all([api('/my'), state.user.is_driver ? api('/series') : [], api('/requests')]);
   const dayMeta = (iso) => `<span>${icon('calendar')}${esc(shortDay(iso))}</span>`;
+  const thankedRides = new Set();
+  const today = new Date().toDateString();
   $app.innerHTML = `
-    ${pageHead('Meine Fahrten', '', `<a class="btn secondary" href="#/suchen">${icon('search')}Platz suchen</a>`)}
+    ${pageHead('Meine Fahrten', my.thanks_total ? `<span class="thanks-total">${icon('heart')}${my.thanks_total === 1 ? 'Ein Dankeschön' : `${my.thanks_total} Dankeschöns`} für deine Fahrten – schön, dass du fährst!</span>` : '',
+      `<a class="btn secondary" href="#/suchen">${icon('search')}Platz suchen</a>`)}
+    ${[...my.driving, ...my.booked].some((r) => r.status === 'open' && new Date(r.depart_at).toDateString() === today) ? '<div data-weather></div>' : ''}
     ${reqs.mine.length ? `<h2 class="section-label">${icon('search')}Meine Gesuche</h2>${reqs.mine.map(myRequestCard).join('')}` : ''}
     ${series.length ? `<h2 class="section-label">${icon('repeat')}Regelmäßige Fahrten</h2>${series.map(seriesCard).join('')}` : ''}
     <h2 class="section-label">${icon('steering')}Ich fahre</h2>
     ${my.driving.length ? my.driving.map((r) => `<article class="card ride">
       ${rideBody({ ...r, driver_name: '' }, `<div class="seats">${seatDots(r.seats - r.booked, r.seats)}<strong>${r.seats - r.booked} frei</strong><small>${r.booked} von ${r.seats} belegt</small></div>`,
-        dayMeta(r.depart_at) + seriesMeta(r) + (r.status === 'cancelled' ? badge('cancelled') : ''))}
+        dayMeta(r.depart_at) + seriesMeta(r) + (r.return_of ? `<span class="badge">${icon('back')}Rückfahrt</span>` : '') + (r.status === 'cancelled' ? badge('cancelled') : ''))}
       <div class="ride-foot">
+        ${r.thanks.length ? `<ul class="thanks">${r.thanks.map((t) => `<li>${icon('heart')}<span><strong>${esc(t.name)}</strong> sagt Danke${t.message ? `: „${esc(t.message)}“` : '!'}</span></li>`).join('')}</ul>` : ''}
         ${r.passengers.length ? `<ul class="people pax">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
           <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) : ''}
             ${checkinState(p)}</div>
@@ -504,6 +515,7 @@ async function viewMine() {
           ${r.status === 'open' ? `<button class="icon-btn danger" data-unbook="${p.id}" aria-label="${esc(p.child_name || p.parent_name)} entfernen" title="Entfernen">${icon('x')}</button>` : ''}</div>
           ${r.checkin_open ? checkinButtons(p) : ''}</li>`).join('')}</ul>`
           : '<p class="small muted">Noch niemand eingebucht.</p>'}
+        ${r.status === 'open' ? returnRideBox(r) : ''}
         ${r.status === 'open' ? `<div class="form-actions"><button class="btn danger small" data-cancel="${r.id}" data-booked="${r.booked}">${icon('ban')}Fahrt absagen</button></div>` : ''}
       </div></article>`).join('')
       : emptyState('steering', 'Keine anstehenden Fahrten', '', state.user.is_driver ? `<a class="btn secondary" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : '')}
@@ -516,7 +528,8 @@ async function viewMine() {
         <div class="who"><strong>${esc(b.child_name || 'ich selbst')}</strong><span>Fahrer/in: ${esc(b.driver_name)} · <span class="nowrap">${esc(b.driver_phone)}</span></span>
           ${checkinState(b)}</div>
         <div class="acts"><a class="icon-btn" href="${telHref(b.driver_phone)}" aria-label="${esc(b.driver_name)} anrufen">${icon('phone')}</a>
-        ${b.status === 'open' ? `<button class="icon-btn danger" data-unbook="${b.booking_id}" aria-label="Buchung stornieren" title="Buchung stornieren">${icon('x')}</button>` : ''}</div></li></ul></div>
+        ${b.status === 'open' && new Date(b.depart_at) > new Date() ? `<button class="icon-btn danger" data-unbook="${b.booking_id}" aria-label="Buchung stornieren" title="Buchung stornieren">${icon('x')}</button>` : ''}</div></li></ul>
+        ${bookedExtras(b, thankedRides, my.booked)}</div>
     </article>`).join('') : emptyState('calendar', 'Keine Buchungen', 'Freie Plätze findest du unter „Fahrten“.', `<a class="btn secondary" href="#/">${icon('car')}Fahrten ansehen</a>`)}`;
   $app.querySelectorAll('[data-unbook]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Buchung wirklich stornieren?')) return;
@@ -545,6 +558,150 @@ async function viewMine() {
   $app.querySelectorAll('[data-checkin]').forEach((b) => b.addEventListener('click', async () => {
     try { await api(`/bookings/${b.dataset.id}/checkin`, { method: 'POST', body: { step: b.dataset.checkin } }); viewMine(); } catch (e) { toast(e.message); }
   }));
+  $app.querySelectorAll('form.return-form').forEach((f) => bindForm(f, async (d) => {
+    await api(`/rides/${f.dataset.id}/return`, { method: 'POST', body: { depart_at: new Date(d.depart_at).toISOString(), seats: Number(d.seats) } });
+    toast(f.dataset.booked > 0 ? 'Rückfahrt eingestellt. Die Eltern der Hinfahrt bekommen Bescheid.' : 'Rückfahrt eingestellt.');
+    viewMine();
+  }));
+  $app.querySelectorAll('[data-bookreturn]').forEach((b) => b.addEventListener('click', async () => {
+    const child = b.dataset.child;
+    try {
+      await api(`/rides/${b.dataset.bookreturn}/book`, { method: 'POST', body: child ? { child_ids: [Number(child)] } : { self: true } });
+      toast('Für die Rückfahrt eingebucht.'); viewMine();
+    } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-thank]').forEach((b) => b.addEventListener('click', async () => {
+    const message = prompt(`Danke an ${b.dataset.driver} sagen.\n\nMagst du noch ein paar Worte dazuschreiben? (optional)`, '');
+    if (message === null) return;
+    try { await api(`/rides/${b.dataset.thank}/thanks`, { method: 'POST', body: { message } }); toast('Danke ist angekommen!'); viewMine(); } catch (e) { toast(e.message); }
+  }));
+  showWeather();
+}
+
+// Rückfahrt: Strecke andersrum, gleiche Plätze. Vorschlag: vormittags hin -> 13 Uhr zurück, sonst 3 Stunden später.
+function suggestReturn(iso) {
+  const d = new Date(iso);
+  const t = new Date(d);
+  if (d.getHours() < 10) t.setHours(13, 0, 0, 0); else t.setTime(d.getTime() + 3 * 3600e3);
+  t.setMinutes(Math.ceil(t.getMinutes() / 5) * 5, 0, 0);
+  const min = Date.now() + 15 * 60e3;
+  return t.getTime() < min ? new Date(Math.ceil(min / 300e3) * 300e3) : t;
+}
+
+function returnRideBox(r) {
+  if (r.return_ride) {
+    return `<p class="small return-info">${icon('back')}Rückfahrt ist eingestellt: ${esc(shortDay(r.return_ride.depart_at))}, ${esc(fmtClock(r.return_ride.depart_at))} Uhr</p>`;
+  }
+  if (r.return_of) return '';
+  return `<details class="offer return"><summary>${icon('back')}Rückfahrt anbieten</summary>
+    <form class="return-form" data-id="${r.id}" data-booked="${r.booked}">
+      <p class="small muted">${esc(stopName(r.to_stop))} → ${esc(stopName(r.from_stop))}${r.booked ? ' · Die Eltern der Hinfahrt bekommen Bescheid und können ihre Kinder mit einem Tipp einbuchen.' : ''}</p>
+      <div class="grid two">
+        <label>Abfahrt<input type="datetime-local" name="depart_at" value="${localInputValue(suggestReturn(r.depart_at))}" required></label>
+        <label>Freie Plätze<input type="number" name="seats" min="1" max="8" value="${r.seats}" inputmode="numeric" required></label>
+      </div>
+      <p class="error" role="alert"></p>
+      <div class="actions"><button class="btn small" type="submit">${icon('back')}Rückfahrt einstellen</button></div>
+    </form></details>`;
+}
+
+// Ist dasselbe Kind am selben Tag schon für die Gegenrichtung eingebucht?
+const hasWayBack = (b, all) => all.some((x) => x.child_id === b.child_id && x.from_stop === b.to_stop && x.to_stop === b.from_stop
+  && new Date(x.depart_at).toDateString() === new Date(b.depart_at).toDateString() && x.depart_at > b.depart_at);
+
+// Unter einer Buchung: Rückfahrt mitbuchen, Rückfahrt suchen, Danke sagen
+function bookedExtras(b, thankedRides, all) {
+  if (b.status !== 'open') return '';
+  const parts = [];
+  const rr = b.return_ride;
+  const who = b.child_name || 'dich';
+  if (rr && !rr.booked && rr.free > 0) {
+    parts.push(`<button type="button" class="btn small" data-bookreturn="${rr.id}" data-child="${b.child_id || ''}">
+      ${icon('back')}${esc(b.child_name || 'Mich')} auch zurück: ${esc(fmtClock(rr.depart_at))} Uhr</button>`);
+  } else if (rr && rr.booked) {
+    parts.push(`<span class="badge active">${icon('check')}Rückfahrt um ${esc(fmtClock(rr.depart_at))} gebucht</span>`);
+  } else if (!rr && !b.can_thank && !b.return_of && !hasWayBack(b, all)) {
+    parts.push(`<a class="btn ghost small" href="#/suchen?from=${encodeURIComponent(b.to_stop)}&to=${encodeURIComponent(b.from_stop)}&child=${b.child_id || ''}&at=${encodeURIComponent(suggestReturn(b.depart_at).toISOString())}">
+      ${icon('search')}Rückfahrt für ${esc(who)} suchen</a>`);
+  }
+  if (b.can_thank && !thankedRides.has(b.ride_id)) {
+    thankedRides.add(b.ride_id);
+    parts.push(b.thanked
+      ? `<span class="badge active">${icon('heart')}Danke gesagt</span>`
+      : `<button type="button" class="btn secondary small" data-thank="${b.ride_id}" data-driver="${esc(b.driver_name.split(' ')[0])}">${icon('heart')}Danke sagen</button>`);
+  }
+  return parts.length ? `<div class="actions booked-extras">${parts.join('')}</div>` : '';
+}
+
+// ---------- Wetter & Glätte (Open-Meteo, ohne Anmeldung, nur die Koordinaten der Jachenau werden gesendet) ----------
+const WEATHER_URL = 'https://api.open-meteo.com/v1/forecast?latitude=47.606&longitude=11.434'
+  + '&hourly=temperature_2m,precipitation,snowfall,weather_code&past_days=1&forecast_days=2&timezone=Europe%2FBerlin';
+
+async function loadWeather() {
+  try {
+    const c = JSON.parse(sessionStorage.getItem('weather') || 'null');
+    if (c && Date.now() - c.at < 30 * 60e3) return c.data;
+  } catch (e) { /* kein Zwischenspeicher */ }
+  const res = await fetch(WEATHER_URL);
+  if (!res.ok) throw new Error('Wetter nicht erreichbar');
+  const data = await res.json();
+  try { sessionStorage.setItem('weather', JSON.stringify({ at: Date.now(), data })); } catch (e) { /* voll */ }
+  return data;
+}
+
+// Bewertet den Morgen (6–9 Uhr): vor 10 Uhr heute, danach den nächsten Morgen
+function morningCheck(data, now = new Date()) {
+  const h = data.hourly;
+  const day = new Date(now);
+  if (now.getHours() >= 10) day.setDate(day.getDate() + 1);
+  const p = (n) => String(n).padStart(2, '0');
+  const ymd = `${day.getFullYear()}-${p(day.getMonth() + 1)}-${p(day.getDate())}`;
+  const idx = (hour) => h.time.indexOf(`${ymd}T${p(hour)}:00`);
+  const from = idx(6); const to = idx(9);
+  if (from < 0 || to < 0) return null;
+  const win = []; for (let i = from; i <= to; i++) win.push(i);
+  const before = []; for (let i = Math.max(0, from - 12); i < from; i++) before.push(i);
+  const sum = (arr, key) => arr.reduce((a, i) => a + (h[key][i] || 0), 0);
+  const tMin = Math.min(...win.map((i) => h.temperature_2m[i]));
+  const tMax = Math.max(...win.map((i) => h.temperature_2m[i]));
+  const codes = win.map((i) => h.weather_code[i]);
+  const wetBefore = sum(before, 'precipitation');
+  const wetNow = sum(win, 'precipitation');
+  const snow = sum(win, 'snowfall');
+  const label = now.getHours() >= 10 ? 'Morgen früh' : 'Heute früh';
+  const temp = tMin === tMax ? `${Math.round(tMin)} °C` : `${Math.round(tMin)} bis ${Math.round(tMax)} °C`;
+  const r = { label, temp, level: 'ok', icon: 'sun', title: '', text: '' };
+  if (codes.some((c) => [56, 57, 66, 67].includes(c))) {
+    Object.assign(r, { level: 'danger', icon: 'alert', title: 'Achtung, Glatteis durch gefrierenden Regen',
+      text: 'Die Straßen können spiegelglatt sein. Bitte deutlich mehr Zeit einplanen oder die Fahrt absagen.' });
+  } else if (snow >= 0.2 || codes.some((c) => (c >= 71 && c <= 77) || c === 85 || c === 86)) {
+    Object.assign(r, { level: 'danger', icon: 'snow', title: `Schneefall (etwa ${Math.max(1, Math.round(snow))} cm)`,
+      text: 'Winterreifen, Scheiben frei, 10–15 Minuten mehr einplanen.' });
+  } else if (tMin <= 1 && (wetBefore + wetNow) >= 0.2) {
+    Object.assign(r, { level: 'danger', icon: 'alert', title: 'Glättegefahr',
+      text: 'Nasse Straßen und Frost: Vor allem im Wald, auf Brücken und in schattigen Kurven kann es glatt sein.' });
+  } else if (tMin <= 3) {
+    Object.assign(r, { level: 'caution', icon: 'alert', title: 'Mögliche Glätte',
+      text: 'Um den Gefrierpunkt: Reif oder überfrorene Stellen sind möglich. Etwas mehr Zeit einplanen.' });
+  } else if (codes.some((c) => c === 45 || c === 48)) {
+    Object.assign(r, { level: 'caution', icon: 'cloud', title: 'Nebel', text: 'Mit Licht fahren und Abstand halten.' });
+  } else {
+    Object.assign(r, { title: wetNow >= 0.5 ? 'Regen, aber keine Glätte' : 'Keine Glätte erwartet',
+      icon: wetNow >= 0.5 ? 'cloud' : 'sun', text: 'Gute Fahrt!' });
+  }
+  return r;
+}
+
+async function showWeather() {
+  const box = $app.querySelector('[data-weather]');
+  if (!box) return;
+  let w;
+  try { w = morningCheck(await loadWeather()); } catch (e) { return; }
+  if (!w || !box.isConnected) return;
+  box.innerHTML = `<div class="weather ${w.level}" role="${w.level === 'danger' ? 'alert' : 'status'}">${icon(w.icon)}
+    <div><strong>${esc(w.label)}: ${esc(w.title)}</strong>
+      ${w.level === 'ok' ? '' : `<p>${esc(w.text)}</p>`}
+      <small>Jachenau, 6–9 Uhr: ${esc(w.temp)} · Wetterdaten: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></small></div></div>`;
 }
 
 // ---------- Route & Karte ----------
@@ -1015,7 +1172,7 @@ function viewPrivacy() {
           ob du als Elterntaxi fährst, Rolle (Elternteil/Admin), Zeitpunkt deiner Einwilligung.</li>
         <li><strong>Deine Kinder:</strong> Name, Klasse/Schule und Einstiegshaltestelle (freiwillig), außerdem freiwillig: ob ein Kindersitz nötig ist,
           Hinweise für den Fahrer und ein Notfallkontakt (Name und Telefonnummer).</li>
-        <li><strong>Fahrten:</strong> angebotene Fahrten, Buchungen, Mitfahrgesuche, Absagen mit Grund und die Abholbestätigung
+        <li><strong>Fahrten:</strong> angebotene Fahrten und Rückfahrten, Buchungen, Mitfahrgesuche, Dankeschöns an Fahrer (sieht nur der Fahrer), Absagen mit Grund und die Abholbestätigung
           (Uhrzeit „eingestiegen“ und „angekommen“).</li>
         <li><strong>Freigaben:</strong> welcher Admin wann ein Konto oder Kind freigegeben oder abgelehnt hat (Vier-Augen-Prinzip).</li>
         <li><strong>Benachrichtigungen:</strong> die Nachrichten in der App, deine Einstellungen dazu und – wenn du Push einschaltest – die
@@ -1057,8 +1214,10 @@ function viewPrivacy() {
           Beim Laden der Karte wird deine IP-Adresse übertragen. Für Großbritannien gilt ein Angemessenheitsbeschluss der EU.</li>
         <li><strong>Push-Dienst deines Browsers</strong> (z. B. Google, Apple, Mozilla): nur wenn du Push einschaltest. Die Nachrichten
           werden verschlüsselt übertragen.</li>
-        <li><strong>E-Mail-Versand</strong> (Brevo, Sendinblue GmbH, Berlin): nur wenn E-Mail-Benachrichtigungen eingerichtet sind
-          und du sie eingeschaltet hast.</li>
+        <li><strong>Open-Meteo</strong> (open-meteo.com): Wetter- und Glättehinweis für die Jachenau. Dein Browser fragt dort nur die
+          Vorhersage für die Jachenau ab; dabei wird deine IP-Adresse übertragen, aber keine Daten aus deinem Konto.</li>
+        <li><strong>E-Mail-Versand</strong> (Gmail, Google Ireland Ltd.): nur wenn du E-Mail-Benachrichtigungen eingeschaltet hast.
+          Dafür werden deine E-Mail-Adresse und der Text der Nachricht an Google übertragen.</li>
       </ul>
 
       <h2>6. Speicher in deinem Browser</h2>
@@ -1141,7 +1300,10 @@ function nextMorning() {
 function viewSearch() {
   if (state.user.status !== 'active') { $app.innerHTML = `${pageHead('Platz suchen')}${pendingNotice()}`; return; }
   const kids = state.children.filter((c) => c.status === 'active');
-  const home = (kids.find((c) => c.home_stop) || {}).home_stop || 'jachenau-post';
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  const home = q.get('from') || (kids.find((c) => c.home_stop) || {}).home_stop || 'jachenau-post';
+  const dest = q.get('to') || (home === 'lenggries-schule' ? 'jachenau-post' : 'lenggries-schule');
+  const pre = q.has('child') ? q.get('child') : null;
   $app.innerHTML = `
     ${pageHead('Platz suchen', 'Kein passendes Auto dabei? Sag Bescheid, wann ihr wohin müsst – die Elterntaxis an deinen Haltestellen bekommen eine Nachricht.')}
     <form class="card" id="search" style="max-width:640px">
@@ -1149,14 +1311,14 @@ function viewSearch() {
       <div class="route-pick">
         <div class="fields">
           <label>Von<select name="from_stop" required>${stopOptions(home)}</select></label>
-          <label>Nach<select name="to_stop" required>${stopOptions(home === 'lenggries-schule' ? 'jachenau-post' : 'lenggries-schule')}</select></label>
+          <label>Nach<select name="to_stop" required>${stopOptions(dest)}</select></label>
         </div>
         <button class="icon-btn" type="button" id="swap" title="Richtung tauschen" aria-label="Richtung tauschen">${icon('swap')}</button>
       </div>
-      <label>Wann? <span class="hint">gewünschte Abfahrt</span><input type="datetime-local" name="depart_at" value="${localInputValue(nextMorning())}" required></label>
+      <label>Wann? <span class="hint">gewünschte Abfahrt</span><input type="datetime-local" name="depart_at" value="${localInputValue(q.get('at') ? new Date(q.get('at')) : nextMorning())}" required></label>
       <fieldset><legend class="small muted">Wer muss mit?</legend>
-        <div class="chips">${kids.map((c) => `<label class="chip"><input type="checkbox" name="c_${c.id}"${kids.length === 1 ? ' checked' : ''}><span>${esc(c.name)}</span></label>`).join('')}
-          <label class="chip"><input type="checkbox" name="self"><span>ich selbst</span></label></div></fieldset>
+        <div class="chips">${kids.map((c) => `<label class="chip"><input type="checkbox" name="c_${c.id}"${(pre === null ? kids.length === 1 : String(c.id) === pre) ? ' checked' : ''}><span>${esc(c.name)}</span></label>`).join('')}
+          <label class="chip"><input type="checkbox" name="self"${pre === '' ? ' checked' : ''}><span>ich selbst</span></label></div></fieldset>
       ${kids.length ? '' : '<p class="small muted">Noch kein freigegebenes Kind – unter <a href="#/profil">Profil</a> anlegen.</p>'}
       <label>Hinweis <span class="hint">optional</span><input name="note" maxlength="300" placeholder="z. B. muss um 7:45 an der Schule sein"></label>
       <p class="error" role="alert"></p>

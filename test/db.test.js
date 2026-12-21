@@ -318,6 +318,41 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     await parent('withdraw_request', { p_request_id: req3.id });
     assert.equal((await driver('list_requests')).others.length, 0);
 
+    // Rückfahrt mit einem Klick: Strecke getauscht, Eltern der Hinfahrt bekommen Bescheid und sehen sie bei der Buchung
+    const hin = await driver('create_ride', { p_from_stop: 'jachenau-post', p_to_stop: 'lenggries-schule',
+      p_depart_at: new Date(Date.now() + 26 * 3600e3).toISOString(), p_seats: 3 });
+    await parent('book_ride', { p_ride_id: hin.id, p_child_ids: [lena.id] });
+    await rejects(parent('create_return_ride', { p_ride_id: hin.id, p_depart_at: new Date(Date.now() + 32 * 3600e3).toISOString() }), /nicht gefunden/);
+    await rejects(driver('create_return_ride', { p_ride_id: hin.id, p_depart_at: new Date(Date.now() + 25 * 3600e3).toISOString() }), /nach der Hinfahrt/);
+    const back = await driver('create_return_ride', { p_ride_id: hin.id, p_depart_at: new Date(Date.now() + 32 * 3600e3).toISOString() });
+    await rejects(driver('create_return_ride', { p_ride_id: hin.id, p_depart_at: new Date(Date.now() + 33 * 3600e3).toISOString() }), /schon eine Rückfahrt/);
+    const backRide = (await parent('list_rides')).find((x) => x.id === back.id);
+    assert.deepEqual([backRide.from_stop, backRide.to_stop, backRide.seats, backRide.return_of], ['lenggries-schule', 'jachenau-post', 3, hin.id]);
+    const pNotes = await parent('my_notifications');
+    assert.equal(pNotes[0].kind, 'return_ride');
+    assert.ok(!pNotes.some((n) => n.kind === 'new_ride' && n.body.includes('Lenggries, Schule → Jachenau')), 'keine doppelte Nachricht');
+    let hinB = (await parent('my_rides')).booked.find((b) => b.ride_id === hin.id);
+    assert.deepEqual([hinB.return_ride.id, hinB.return_ride.free, hinB.return_ride.booked], [back.id, 3, false]);
+    await parent('book_ride', { p_ride_id: back.id, p_child_ids: [lena.id] });
+    hinB = (await parent('my_rides')).booked.find((b) => b.ride_id === hin.id);
+    assert.equal(hinB.return_ride.booked, true);
+    assert.equal((await driver('my_rides')).driving.find((x) => x.id === hin.id).return_ride.id, back.id);
+
+    // Danke sagen: erst ab Abfahrt, nur wer mitgefahren ist, nur einmal
+    await rejects(parent('thank_driver', { p_ride_id: hin.id }), /ab der Abfahrt/);
+    await pg.query(`UPDATE public.rides SET depart_at = now() - interval '1 hour' WHERE id = $1`, [hin.id]);
+    await rejects(a1('thank_driver', { p_ride_id: hin.id }), /eingebucht/);
+    assert.equal((await parent('my_rides')).booked.find((b) => b.ride_id === hin.id).can_thank, true);
+    await parent('thank_driver', { p_ride_id: hin.id, p_message: 'Lena war begeistert!' });
+    await rejects(parent('thank_driver', { p_ride_id: hin.id }), /schon Danke/);
+    const dn = (await driver('my_notifications'))[0];
+    assert.deepEqual([dn.kind, dn.title], ['thanks', 'Paula sagt Danke!']);
+    assert.match(dn.body, /Lena war begeistert/);
+    const dMine = await driver('my_rides');
+    assert.equal(dMine.thanks_total, 1);
+    assert.deepEqual(dMine.driving.find((x) => x.id === hin.id).thanks, [{ name: 'Paula', message: 'Lena war begeistert!' }]);
+    assert.equal((await parent('my_rides')).booked.find((b) => b.ride_id === hin.id).thanked, true);
+
     // Konto löschen: Fahrten werden abgesagt, Gebuchte informiert, alles weg
     await rejects(a1('delete_my_account'), /zwei weitere Admins/);
     await driver('delete_my_account');

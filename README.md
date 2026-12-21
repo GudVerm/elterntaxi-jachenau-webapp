@@ -30,6 +30,14 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
 - **Mitfahrgesuche**: Wer kein passendes Auto findet, stellt „Platz suchen“ ein (Strecke, Uhrzeit, Kinder). Elterntaxis an diesen
   Haltestellen bekommen eine Nachricht, sehen das Gesuch in der Übersicht und nehmen die Kinder mit einem Tipp mit – in einer
   passenden eigenen Fahrt oder einer neuen. Die Kinder sind dann direkt eingebucht.
+- **Rückfahrt mit einem Klick**: Unter „Meine Fahrten“ legt der Fahrer zu einer Fahrt die Rückfahrt an (Strecke andersrum, Uhrzeit
+  vorgeschlagen). Die Eltern der Hinfahrt bekommen Bescheid und buchen ihr Kind mit einem Tipp auch für den Rückweg. Wer keine
+  Rückfahrt hat, kommt mit „Rückfahrt suchen“ direkt zu einem ausgefüllten Mitfahrgesuch.
+- **Wetter- und Glättehinweis**: Auf „Fahrten“ (und bei Fahrten am selben Tag unter „Meine Fahrten“) steht die Vorhersage für die
+  Jachenau zwischen 6 und 9 Uhr – vor 10 Uhr für heute, danach für den nächsten Morgen. Gewarnt wird bei Schnee, gefrierendem
+  Regen, Nässe mit Frost (Glättegefahr) und Temperaturen um den Gefrierpunkt. Daten von Open-Meteo, ohne Schlüssel und ohne Kontodaten.
+- **Danke sagen**: Nach der Fahrt können Mitfahrer dem Fahrer einmal Danke sagen, auf Wunsch mit ein paar Worten. Nur der Fahrer
+  sieht das (Nachricht und Zähler unter „Meine Fahrten“). Bewusst keine Sterne oder öffentlichen Noten.
 - **Eltern einladen**: Seite `#/einladen` mit Link, WhatsApp-Vorlage, QR-Code und druckbarem Aushang. Der Link führt direkt zur
   Registrierung; die Freigabe durch zwei Admins bleibt.
 - **Datenschutz**: Datenschutzerklärung und Impressum (`#/datenschutz`, `#/impressum`), Einwilligung bei der Registrierung
