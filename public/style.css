@@ -431,3 +431,22 @@ details.danger-zone summary { cursor: pointer; color: var(--red-600); display: f
 details.danger-zone summary .icon { width: 1.1em; height: 1.1em; }
 .footer { max-width: 1040px; margin: 0 auto; padding: 0 1rem 2rem; text-align: center; font-size: .88rem; color: var(--muted); }
 .footer a { color: var(--muted); }
+
+/* ---------- Rückfahrt, Danke, Wetter ---------- */
+.return-info { display: flex; align-items: center; gap: .4rem; color: var(--brand-700); font-weight: 600; margin: .6rem 0 0; }
+.return-info .icon { width: 1.1em; height: 1.1em; }
+.booked-extras, .return-form .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .6rem; }
+.booked-extras .badge .icon { width: 1em; height: 1em; }
+.thanks { list-style: none; margin: 0 0 .6rem; padding: 0; display: grid; gap: .35rem; }
+.thanks li { display: flex; gap: .5rem; align-items: flex-start; background: var(--brand-50); border-radius: var(--radius-s); padding: .5rem .7rem; font-size: .92rem; }
+.thanks .icon, .thanks-total .icon { color: #d6455d; fill: #f6c5ce; width: 1.1em; height: 1.1em; flex: none; margin-top: .15rem; }
+.thanks-total { display: inline-flex; gap: .4rem; align-items: flex-start; }
+.weather { display: flex; gap: .75rem; align-items: flex-start; border-radius: var(--radius); padding: .8rem 1rem; margin-bottom: 1.25rem;
+  background: var(--brand-50); border: 1px solid var(--brand-100); color: var(--brand-900); }
+.weather > .icon { width: 1.5em; height: 1.5em; flex: none; margin-top: .05rem; }
+.weather p { margin: .2rem 0 .15rem; }
+.weather small { display: block; color: var(--muted); font-size: .76rem; margin-top: .15rem; }
+.weather.caution { background: var(--sun-100); border-color: #f3d793; color: #4a3500; }
+.weather.caution > .icon { color: var(--sun-800); }
+.weather.danger { background: var(--red-50); border-color: #f1c2bd; color: #5c130d; }
+.weather.danger > .icon { color: var(--red-600); }
