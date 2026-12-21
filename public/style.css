@@ -341,3 +341,9 @@ legend { font-weight: 650; font-size: .92rem; padding: 0; margin-bottom: .45rem;
 .checkin.done { background: var(--brand-100); color: var(--brand-900); }
 .checkin-btns { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
 .checkin-btns .btn .icon { width: 16px; height: 16px; }
+
+/* Als App installieren */
+.card.install { display: flex; gap: 1rem; align-items: flex-start; margin-top: 1.5rem; }
+.card.install img { border-radius: 14px; flex: none; }
+.card.install h2 { margin-top: 0; }
+.card.install .steps { margin: .5rem 0 0; }

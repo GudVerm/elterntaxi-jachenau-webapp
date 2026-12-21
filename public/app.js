@@ -604,7 +604,9 @@ function viewProfile() {
         <div class="form-actions"><button class="btn secondary" type="submit">${icon('key')}Passwort ändern</button></div>
       </form>
     </div>
+    ${installCard()}
     <div class="form-actions" style="margin-top:1rem"><button class="btn ghost" type="button" id="logout2">${icon('logout')}Abmelden</button></div>`;
+  bindInstall();
   document.getElementById('logout2').addEventListener('click', () => document.getElementById('logout').click());
   $app.querySelectorAll('form[data-kid]').forEach((f) => bindForm(f, async (d) => {
     await api(`/children/${f.dataset.kid}/info`, { method: 'POST', body: { ...d, needs_seat: !!d.needs_seat } });
@@ -746,6 +748,31 @@ async function viewAdmin() {
     toast('Angelegt. Ein zweiter Admin muss noch freigeben.');
     viewAdmin();
   });
+}
+
+// ---------- Als App installieren (PWA) ----------
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function installCard() {
+  if (isStandalone()) return '';
+  const how = isIOS()
+    ? '<ol class="steps small"><li><span>In Safari unten auf <strong>Teilen</strong> tippen (Quadrat mit Pfeil).</span></li><li><span><strong>Zum Home-Bildschirm</strong> wählen.</span></li><li><span>Die App vom Home-Bildschirm aus öffnen – erst dann gehen auch Benachrichtigungen.</span></li></ol>'
+    : installPrompt ? '<button class="btn secondary" type="button" id="install">Jetzt installieren</button>'
+      : '<p class="small muted">Im Browser-Menü (⋮) „App installieren“ bzw. „Zum Startbildschirm hinzufügen“ wählen.</p>';
+  return `<div class="card install"><img src="icons/icon-192.png" alt="" width="56" height="56">
+    <div><h2>Elterntaxi als App</h2><p class="muted small">Mit eigenem Symbol auf dem Startbildschirm – schneller da und mit Benachrichtigungen.</p>${how}</div></div>`;
+}
+
+function bindInstall() {
+  const b = document.getElementById('install');
+  if (b) b.addEventListener('click', async () => { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); });
+}
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
 
 // ---------- Start ----------
