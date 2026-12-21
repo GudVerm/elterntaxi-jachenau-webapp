@@ -347,3 +347,35 @@ legend { font-weight: 650; font-size: .92rem; padding: 0; margin-bottom: .45rem;
 .card.install img { border-radius: 14px; flex: none; }
 .card.install h2 { margin-top: 0; }
 .card.install .steps { margin: .5rem 0 0; }
+
+/* Benachrichtigungen */
+#nav .bell { position: relative; }
+#nav .bell .dot { position: absolute; top: 2px; left: 22px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px;
+  background: var(--sun-500); color: #3b2800; font-size: .7rem; font-weight: 800; display: grid; place-items: center; line-height: 1; }
+.notif-list li { align-items: flex-start; }
+.notif-list li.unread { background: var(--brand-50); margin: 0 -1rem; padding-inline: 1rem; }
+.notif-list .who { color: inherit; text-decoration: none; }
+.notif-list .who strong { white-space: normal; }
+.notif-list .pre { white-space: pre-line; }
+.notif-list small { display: block; margin-top: .2rem; font-size: .78rem; }
+.notif-ic { background: var(--brand-100); color: var(--brand-700); }
+.notif-ic .icon { width: 18px; height: 18px; }
+.k-cancelled .notif-ic, .k-removed .notif-ic, .k-unbooked .notif-ic { background: var(--red-50); color: var(--red-600); }
+.k-picked_up .notif-ic { background: var(--sun-100); color: var(--sun-800); }
+#notify { margin-top: 1.5rem; }
+#notify h2 { display: flex; align-items: center; gap: .4rem; }
+.push-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem 1rem; margin: .75rem 0;
+  border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); }
+.push-row strong, .push-row span { display: block; }
+.stop-pick { margin: .25rem 0 .5rem 1.9rem; }
+.stop-pick summary { cursor: pointer; color: var(--brand-700); font-weight: 600; font-size: .9rem; }
+.stop-pick .chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
+.stop-pick .chip span { min-height: 34px; font-size: .85rem; padding: .25rem .7rem; }
+.people.pax li { flex-wrap: wrap; align-items: flex-start; }
+.people.pax .checkin-btns { flex-basis: 100%; padding-left: calc(38px + .75rem); margin-top: 0; }
+.people.pax .checkin-btns .btn { flex: 1 1 0; min-width: 0; }
+.people .who > span.checkin { display: inline-flex; }
+.checkin-btns .btn { white-space: nowrap; }
+[hidden] { display: none !important; }
+.people li.kid { flex-wrap: wrap; }
+.people li.kid .kid-edit { flex-basis: 100%; padding-left: calc(38px + .75rem); margin-top: 0; }

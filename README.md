@@ -15,6 +15,18 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
 - **Fahrten**: anbieten (Start-/Zielhaltestelle, Abfahrt, freie Plätze, Hinweis; max. 14 Tage im Voraus), einbuchen,
   stornieren, absagen. Überbuchung wird serverseitig in einer Transaktion verhindert.
 - **Meine Fahrten**: Fahrer sehen Mitfahrer mit Telefonnummer der Eltern, Mitfahrer sehen die Telefonnummer des Fahrers.
+- **Wiederkehrende Fahrten**: z. B. Mo–Fr 7:15 zur Schule. Die einzelnen Termine erscheinen jeweils 14 Tage im Voraus
+  und lassen sich einzeln absagen. **Ferienkalender Bayern** (Schulferien und Feiertage bis 2028, Tabelle `holidays`):
+  An diesen Tagen fallen regelmäßige Fahrten automatisch aus. Admins pflegen den Kalender unter Admin → Ferien.
+- **Absage mit Info**: Wer eine Fahrt absagt, kann einen Grund angeben. Alle Gebuchten werden benachrichtigt und sehen ihn.
+- **Abholbestätigung**: Ab 2 Stunden vor der Abfahrt hakt der Fahrer pro Kind „Eingestiegen“ und „Angekommen“ ab,
+  die Eltern bekommen jeweils eine Nachricht.
+- **Hinweise & Notfallkontakt pro Kind** (z. B. Kindersitz nötig, Allergie): pflegen die Eltern im Profil, sehen kann sie
+  nur der Fahrer, bei dem das Kind eingebucht ist.
+- **Benachrichtigungen**: in der App (Glocke), als Push aufs Handy und auf Wunsch per E-Mail – bei Buchung, Storno,
+  Absage, neuen Fahrten an den eigenen Haltestellen, Abholbestätigung und Freigabe.
+- **Als App installierbar (PWA)**: eigenes Symbol auf dem Startbildschirm, auf dem iPhone über „Teilen → Zum Home-Bildschirm“
+  (nötig für Push auf dem iPhone, ab iOS 16.4).
 - **Route & Karte**: alle 24 Haltestellen der Buslinie 395 (Lenggries – Jachenau – Niedernach/Einsiedl) auf einer
   OpenStreetMap-Karte, Haltestellen im Gemeindegebiet Jachenau markiert. Daten in `src/stops.js`.
 
@@ -41,6 +53,16 @@ Supabase einmalig einrichten:
 3. *Authentication → URL Configuration*: Site URL = Adresse der GitHub-Pages-Seite.
 4. Die ersten zwei Admins: normal registrieren, dann im SQL-Editor
    `update profiles set role = 'admin', status = 'active' where email in ('admin1@…', 'admin2@…');`
+
+### Benachrichtigungen einrichten (einmalig)
+
+1. Edge Function `send-notifications` deployen (`supabase functions deploy send-notifications --no-verify-jwt`).
+2. Schlüssel erzeugen und das ausgegebene SQL im SQL-Editor ausführen:
+   `node scripts/setup-notifications.js https://<projekt>.supabase.co https://<nutzer>.github.io/<repo>/ kontakt@…`
+   Damit funktionieren Push und die Glocke. Die Datenbank stößt die Function über `pg_net` an.
+3. Optional E-Mail: kostenloses Konto bei [Brevo](https://www.brevo.com) (300 Mails/Tag), Absenderadresse bestätigen,
+   dann unter *Edge Functions → Secrets* `BREVO_API_KEY` und `MAIL_FROM` (bestätigte Absenderadresse) eintragen.
+   Ohne diese Werte gibt es nur Push und die Glocke.
 
 ## Lokal ausprobieren
 

@@ -2,7 +2,7 @@
 
 // ---------- Grundlagen ----------
 const $app = document.getElementById('app');
-const state = { user: null, children: [], stops: [], stopById: {} };
+const state = { user: null, children: [], notify: {}, stops: [], stopById: {} };
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const stopName = (id) => (state.stopById[id] ? state.stopById[id].name : id || '–');
@@ -93,6 +93,7 @@ async function refreshMe() {
   const me = await api('/me');
   state.user = me.user;
   state.children = me.children || [];
+  state.notify = me.notify || {};
 }
 
 // ---------- Navigation ----------
@@ -108,6 +109,7 @@ function renderNav() {
       ...(u.status === 'active' && u.is_driver ? [['#/anbieten', 'Fahrt anbieten', 'Anbieten', 'plus', 'cta']] : []),
       ['#/meine', 'Meine Fahrten', 'Meine', 'calendar'], ['#/route', 'Route & Karte', 'Karte', 'map'], ['#/profil', 'Profil & Kinder', 'Profil', 'user']];
   nav.innerHTML = primary.map(([h, t, , ic]) => `<a class="primary${h === route ? ' active' : ''}" href="${h}"${h === route ? ' aria-current="page"' : ''}>${icon(ic)}${t}</a>`).join('') +
+    (u ? `<a class="extra bell${route === '#/hinweise' ? ' active' : ''}" href="#/hinweise" title="Benachrichtigungen" aria-label="Benachrichtigungen${state.notify.unread ? ` (${state.notify.unread} neu)` : ''}">${icon('bell')}${state.notify.unread ? `<span class="dot">${state.notify.unread > 9 ? '9+' : state.notify.unread}</span>` : ''}<span class="label">Hinweise</span></a>` : '') +
     (u && u.role === 'admin' && u.status === 'active'
       ? `<a class="extra${route === '#/admin' ? ' active' : ''}" href="#/admin" title="Admin-Bereich" aria-label="Admin-Bereich">${icon('shield')}<span class="label">Admin</span></a>` : '') +
     (u ? `<button class="extra" id="logout" type="button" title="Abmelden" aria-label="Abmelden">${icon('logout')}<span class="label">Abmelden</span></button>` : '');
@@ -125,6 +127,7 @@ const routes = {
   '#/route': () => viewRoute(),
   '#/profil': () => viewProfile(),
   '#/admin': () => viewAdmin(),
+  '#/hinweise': () => viewNotifications(),
 };
 
 async function render() {
@@ -138,6 +141,11 @@ async function render() {
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', render);
+// Beim Zurückkehren in die App neue Hinweise zeigen
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !state.user) return;
+  try { await refreshMe(); renderNav(); } catch (e) { /* offline */ }
+});
 
 function pendingNotice() {
   if (state.user && state.user.status === 'pending') {
@@ -430,9 +438,9 @@ function checkinButtons(p) {
   const step = p.arrived_at ? 'done' : p.picked_up_at ? 'on' : 'none';
   return `<div class="checkin-btns" role="group" aria-label="Abholbestätigung">
     <button type="button" class="btn small ${step === 'none' ? '' : 'ghost'}" data-checkin="${step === 'none' ? 'picked_up' : 'undo'}" data-id="${p.id}"
-      ${step === 'done' ? 'disabled' : ''}>${icon(step === 'none' ? 'car' : 'check')}${step === 'none' ? 'Eingestiegen' : `Eingestiegen ${esc(fmtClock(p.picked_up_at))}`}</button>
+      ${step === 'done' ? 'disabled' : ''} title="${step === 'none' ? 'Als eingestiegen markieren' : 'Zurücknehmen'}">${icon(step === 'none' ? 'car' : 'check')}Eingestiegen</button>
     <button type="button" class="btn small ${step === 'done' ? 'ghost' : 'secondary'}" data-checkin="${step === 'done' ? 'undo' : 'arrived'}" data-id="${p.id}">
-      ${icon('check')}${step === 'done' ? `Angekommen ${esc(fmtClock(p.arrived_at))}` : 'Angekommen'}</button>
+      ${icon('check')}Angekommen</button>
   </div>`;
 }
 
@@ -472,11 +480,12 @@ async function viewMine() {
       ${rideBody({ ...r, driver_name: '' }, `<div class="seats">${seatDots(r.seats - r.booked, r.seats)}<strong>${r.seats - r.booked} frei</strong><small>${r.booked} von ${r.seats} belegt</small></div>`,
         dayMeta(r.depart_at) + seriesMeta(r) + (r.status === 'cancelled' ? badge('cancelled') : ''))}
       <div class="ride-foot">
-        ${r.passengers.length ? `<ul class="people">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
+        ${r.passengers.length ? `<ul class="people pax">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
           <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) : ''}
-            ${r.checkin_open ? checkinButtons(p) : checkinState(p)}</div>
+            ${checkinState(p)}</div>
           <div class="acts"><a class="icon-btn" href="${telHref(p.parent_phone)}" aria-label="${esc(p.parent_name)} anrufen">${icon('phone')}</a>
-          ${r.status === 'open' ? `<button class="icon-btn danger" data-unbook="${p.id}" aria-label="${esc(p.child_name || p.parent_name)} entfernen" title="Entfernen">${icon('x')}</button>` : ''}</div></li>`).join('')}</ul>`
+          ${r.status === 'open' ? `<button class="icon-btn danger" data-unbook="${p.id}" aria-label="${esc(p.child_name || p.parent_name)} entfernen" title="Entfernen">${icon('x')}</button>` : ''}</div>
+          ${r.checkin_open ? checkinButtons(p) : ''}</li>`).join('')}</ul>`
           : '<p class="small muted">Noch niemand eingebucht.</p>'}
         ${r.status === 'open' ? `<div class="form-actions"><button class="btn danger small" data-cancel="${r.id}" data-booked="${r.booked}">${icon('ban')}Fahrt absagen</button></div>` : ''}
       </div></article>`).join('')
@@ -572,7 +581,7 @@ function viewProfile() {
     ${state.children.length ? `<div class="card"><ul class="people">
       ${state.children.map((c) => `<li class="kid">${avatar(c.name)}<div class="who"><strong>${esc(c.name)}</strong>
         <span>${[c.school_class, c.home_stop ? `Einstieg: ${stopName(c.home_stop)}` : ''].filter(Boolean).map(esc).join(' · ') || 'keine weiteren Angaben'}</span>
-        ${childInfo(c)}
+        ${childInfo(c)}</div>${badge(c.status)}
         ${['pending', 'active'].includes(c.status) ? `<details class="kid-edit"><summary>${icon('edit')}Hinweise & Notfallkontakt</summary>
           <form data-kid="${c.id}">
             <p class="muted small">Sieht nur der Fahrer, bei dem ${esc(c.name.split(' ')[0])} eingebucht ist.</p>
@@ -584,8 +593,10 @@ function viewProfile() {
             </div>
             <p class="error" role="alert"></p>
             <div class="form-actions"><button class="btn small" type="submit">Speichern</button></div>
-          </form></details>` : ''}</div>${badge(c.status)}</li>`).join('')}
+          </form></details>` : ''}</li>`).join('')}
       </ul></div>` : emptyState('baby', 'Noch keine Kinder hinterlegt', 'Füge unten dein erstes Kind hinzu.')}
+    ${notifyCard()}
+    ${installCard()}
     <div class="grid two" style="margin-top:1.5rem">
       <form class="card" id="kid">
         <h2>Kind hinzufügen</h2>
@@ -604,9 +615,9 @@ function viewProfile() {
         <div class="form-actions"><button class="btn secondary" type="submit">${icon('key')}Passwort ändern</button></div>
       </form>
     </div>
-    ${installCard()}
     <div class="form-actions" style="margin-top:1rem"><button class="btn ghost" type="button" id="logout2">${icon('logout')}Abmelden</button></div>`;
   bindInstall();
+  bindNotifyCard();
   document.getElementById('logout2').addEventListener('click', () => document.getElementById('logout').click());
   $app.querySelectorAll('form[data-kid]').forEach((f) => bindForm(f, async (d) => {
     await api(`/children/${f.dataset.kid}/info`, { method: 'POST', body: { ...d, needs_seat: !!d.needs_seat } });
@@ -748,6 +759,110 @@ async function viewAdmin() {
     toast('Angelegt. Ein zweiter Admin muss noch freigeben.');
     viewAdmin();
   });
+}
+
+// ---------- Benachrichtigungen ----------
+async function viewNotifications() {
+  const list = await api('/notifications');
+  const when = (iso) => {
+    const d = new Date(iso); const min = Math.round((Date.now() - d) / 60e3);
+    if (min < 1) return 'gerade eben';
+    if (min < 60) return `vor ${min} Min.`;
+    if (dayKey(d) === dayKey(new Date())) return `heute, ${fmtClock(iso)}`;
+    return `${shortDay(iso)}, ${fmtClock(iso)}`;
+  };
+  const KIND_ICON = { booking: 'userPlus', unbooked: 'x', removed: 'x', cancelled: 'ban', new_ride: 'car', new_series: 'repeat',
+    picked_up: 'car', arrived: 'check', approved: 'shield' };
+  $app.innerHTML = `${pageHead('Benachrichtigungen', '', `<a class="btn ghost" href="#/profil">${icon('bell')}Einstellungen</a>`)}
+    ${list.length ? `<div class="card"><ul class="people notif-list">${list.map((n) => `<li class="${n.read ? '' : 'unread'} k-${esc(n.kind)}">
+      <span class="avatar notif-ic" aria-hidden="true">${icon(KIND_ICON[n.kind] || 'bell')}</span>
+      <a class="who" href="${esc(n.url || '#/meine')}"><strong>${esc(n.title)}</strong><span class="pre">${esc(n.body)}</span>
+      <small class="muted">${esc(when(n.created_at))}</small></a></li>`).join('')}</ul></div>`
+    : emptyState('bell', 'Noch keine Benachrichtigungen', 'Hier erscheint, wenn jemand bei dir bucht, eine Fahrt abgesagt wird oder dein Kind angekommen ist.')}`;
+  if (state.notify.unread) {
+    await api('/notifications/read', { method: 'POST' });
+    state.notify.unread = 0;
+    renderNav();
+  }
+}
+
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const swReady = () => Promise.race([navigator.serviceWorker.ready,
+  new Promise((_, rej) => setTimeout(() => rej(new Error('Die App konnte im Hintergrund nicht starten. Bitte Seite neu laden.')), 8000))]);
+function b64ToBytes(b64) {
+  const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+async function currentPush() {
+  if (!pushSupported() || Notification.permission !== 'granted') return null;
+  try { return await (await swReady()).pushManager.getSubscription(); } catch (e) { return null; }
+}
+async function enablePush() {
+  const key = await api('/push/key');
+  if (!key) throw new Error('Push ist auf dem Server noch nicht eingerichtet.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Benachrichtigungen sind für diese Seite blockiert. Bitte in den Browser-Einstellungen erlauben.');
+  const reg = await swReady();
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  const j = sub.toJSON();
+  await api('/push', { method: 'POST', body: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: navigator.userAgent } });
+}
+async function disablePush() {
+  const sub = await currentPush();
+  if (!sub) return;
+  await api('/push/delete', { method: 'POST', body: { endpoint: sub.endpoint } });
+  await sub.unsubscribe();
+}
+
+function notifyCard() {
+  const n = state.notify;
+  const kidStops = [...new Set(state.children.filter((c) => c.home_stop && c.status === 'active').map((c) => c.home_stop))];
+  const watch = n.watch_stops || kidStops;
+  return `<form class="card" id="notify"><h2>${icon('bell')} Benachrichtigungen</h2>
+    <p class="muted small">Du bekommst eine Nachricht, wenn jemand bei dir bucht oder storniert, eine gebuchte Fahrt abgesagt wird
+      und wenn dein Kind eingestiegen und angekommen ist.</p>
+    <div class="push-row" id="pushrow"><div><strong>Push auf diesem Gerät</strong><span class="small muted" id="pushstate">wird geprüft …</span></div>
+      <button class="btn small secondary" type="button" id="pushbtn" hidden></button></div>
+    <label class="check"><input type="checkbox" name="email"${n.email ? ' checked' : ''}> <span>Zusätzlich per E-Mail an ${esc(state.user.email)}</span></label>
+    <label class="check"><input type="checkbox" name="new_rides"${n.new_rides !== false ? ' checked' : ''}> <span>Bei neuen Fahrten an diesen Haltestellen:</span></label>
+    <details class="stop-pick"${watch.length ? '' : ' open'}><summary>${watch.length ? esc(watch.map(stopName).join(', ')) : 'Haltestellen wählen'}</summary>
+      <div class="chips">${state.stops.map((st) => `<label class="chip"><input type="checkbox" name="w_${esc(st.id)}"${watch.includes(st.id) ? ' checked' : ''}><span>${esc(st.name)}</span></label>`).join('')}</div>
+    </details>
+    <p class="error" role="alert"></p>
+    <div class="form-actions"><button class="btn small" type="submit">Speichern</button></div></form>`;
+}
+
+async function bindNotifyCard() {
+  const f = document.getElementById('notify');
+  if (!f) return;
+  bindForm(f, async (d) => {
+    const watch = Object.keys(d).filter((k) => k.startsWith('w_')).map((k) => k.slice(2));
+    await api('/notify-settings', { method: 'POST', body: { email: !!d.email, new_rides: !!d.new_rides, watch_stops: watch } });
+    await refreshMe();
+    toast('Einstellungen gespeichert.');
+  });
+  const st = document.getElementById('pushstate'); const btn = document.getElementById('pushbtn');
+  const show = (text, label) => { st.textContent = text; btn.hidden = !label; if (label) btn.textContent = label; };
+  if (!pushSupported()) {
+    return show(isIOS() && !isStandalone() ? 'Auf dem iPhone erst die App zum Home-Bildschirm hinzufügen (siehe unten), dann hier einschalten.'
+      : 'Dieser Browser unterstützt keine Push-Nachrichten.', '');
+  }
+  const refresh = async () => {
+    const sub = await currentPush();
+    if (Notification.permission === 'denied') show('Im Browser blockiert. Bitte in den Einstellungen der Seite erlauben.', '');
+    else if (sub) show('Eingeschaltet', 'Ausschalten');
+    else show('Aus', 'Einschalten');
+  };
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      if (await currentPush()) { await disablePush(); toast('Push ausgeschaltet.'); } else { await enablePush(); toast('Push eingeschaltet.'); }
+    } catch (e) { toast(e.message); }
+    btn.disabled = false;
+    refresh();
+  });
+  refresh();
 }
 
 // ---------- Als App installieren (PWA) ----------

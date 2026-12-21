@@ -222,6 +222,49 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     assert.ok(!(await parent('list_rides')).some((x) => x.series_id));
     assert.ok((await parent('holidays')).some((h) => h.name === 'Testferien'));
 
+    // Benachrichtigungen
+    const kinds = async (who) => (await who('my_notifications')).map((n) => n.kind);
+    const dk = await kinds(driver);
+    assert.ok(dk.includes('approved') && dk.includes('booking') && dk.includes('unbooked'), dk.join());
+    const pn = await parent('my_notifications');
+    const pk = pn.map((n) => n.kind);
+    for (const k of ['approved', 'picked_up', 'arrived', 'cancelled', 'new_series']) assert.ok(pk.includes(k), `${k} fehlt: ${pk}`);
+    assert.match(pn.find((n) => n.kind === 'cancelled' && n.body.includes('Werkstatt')).body, /Grund: Auto in der Werkstatt/);
+    assert.match(pn.find((n) => n.kind === 'picked_up').title, /^Lena ist eingestiegen$/);
+    assert.ok(!pk.includes('new_ride'), 'Fahrt Jachenau Post → Schule betrifft Lena (Laich) nicht');
+    // Sammelnachricht beim Beenden einer Serie mit mehreren gebuchten Terminen
+    const sC = await driver('create_series', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_time: '14:00', p_weekdays: all7, p_seats: 3, p_skip_holidays: false });
+    const up = (await driver('my_series')).find((x) => x.id === sC.id).upcoming;
+    await parent('book_ride', { p_ride_id: up[0].id, p_child_ids: [lena.id] });
+    await parent('book_ride', { p_ride_id: up[1].id, p_child_ids: [lena.id] });
+    await driver('end_series', { p_series_id: sC.id });
+    assert.ok((await parent('my_notifications')).some((n) => n.title === '2 Fahrten abgesagt'));
+    // eigene Haltestellen beobachten
+    await parent('update_notify_settings', { p_email: true, p_new_rides: true, p_watch_stops: ['jachenau-post', 'gibtsnicht'] });
+    assert.deepEqual((await parent('me')).notify.watch_stops, ['jachenau-post']);
+    await driver('create_ride', { p_from_stop: 'jachenau-post', p_to_stop: 'lenggries-schule', p_depart_at: depart, p_seats: 2 });
+    assert.equal((await parent('my_notifications'))[0].kind, 'new_ride');
+    assert.ok((await parent('me')).notify.unread > 0);
+    await parent('mark_notifications_read');
+    assert.equal((await parent('me')).notify.unread, 0);
+    // Push-Anmeldung und Abholen durch die Edge Function (nur mit Service-Rolle)
+    await rejects(parent('save_push_subscription', { p_endpoint: 'http://x', p_p256dh: 'a', p_auth: 'b' }), /Ungültige/);
+    await parent('save_push_subscription', { p_endpoint: 'https://push.example/abc', p_p256dh: 'BKey', p_auth: 'auth' });
+    assert.equal((await parent('me')).notify.push_devices, 1);
+    await rejects(parent('_claim_notifications'), /permission denied/);
+    await pg.query(`INSERT INTO private.settings VALUES ('notify_url', 'https://example.invalid/functions/v1/send-notifications')`);
+    await pg.query('BEGIN'); await pg.query('SET LOCAL ROLE service_role');
+    const claimed = (await pg.query('SELECT public._claim_notifications() r')).rows[0].r;
+    const again = (await pg.query('SELECT public._claim_notifications() r')).rows[0].r;
+    await pg.query('COMMIT');
+    const forParent = claimed.filter((n) => n.subscriptions.length);
+    assert.ok(forParent.length > 0);
+    assert.equal(forParent[0].email, 'paula@test.de');
+    assert.equal(forParent[0].subscriptions[0].keys.auth, 'auth');
+    assert.deepEqual(again, []);
+    await parent('delete_push_subscription', { p_endpoint: 'https://push.example/abc' });
+    assert.equal((await parent('me')).notify.push_devices, 0);
+
     // Ablehnung durch einen Admin reicht
     r = await a2('admin_decide', { p_type: 'child', p_id: String(tom.id), p_decision: 'reject', p_comment: 'unklar' });
     assert.equal(r.status, 'rejected');
