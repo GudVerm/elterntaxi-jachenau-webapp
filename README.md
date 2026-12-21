@@ -30,8 +30,9 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
   nur der Fahrer, bei dem das Kind eingebucht ist.
 - **Benachrichtigungen**: in der App (Glocke), als Push aufs Handy und auf Wunsch per E-Mail – bei Buchung, Storno,
   Absage, neuen Fahrten an den eigenen Haltestellen, Abholbestätigung und Freigabe.
-- **Als App installierbar (PWA)**: eigenes Symbol auf dem Startbildschirm, auf dem iPhone über „Teilen → Zum Home-Bildschirm“
-  (nötig für Push auf dem iPhone, ab iOS 16.4).
+- **Als App installierbar (PWA)**: eigenes Symbol auf dem Startbildschirm. Android/Chrome zeigt einen Knopf „App installieren“,
+  auf dem iPhone zeigt ein Hinweis mit Pfeil auf den Teilen-Knopf (Apple erlaubt dort keinen Installationsknopf; nötig für Push, ab iOS 16.4).
+  Nach dem ersten Start vom Startbildschirm bietet die App an, Push einzuschalten. Weggeklickte Hinweise kommen nicht wieder.
 - **Mitfahrgesuche**: Wer kein passendes Auto findet, stellt „Platz suchen“ ein (Strecke, Uhrzeit, Kinder). Elterntaxis an diesen
   Haltestellen bekommen eine Nachricht, sehen das Gesuch in der Übersicht und nehmen die Kinder mit einem Tipp mit – in einer
   passenden eigenen Fahrt oder einer neuen. Die Kinder sind dann direkt eingebucht.

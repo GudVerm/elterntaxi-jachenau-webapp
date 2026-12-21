@@ -382,7 +382,38 @@ legend { font-weight: 650; font-size: .92rem; padding: 0; margin-bottom: .45rem;
 .card.install { display: flex; gap: 1rem; align-items: flex-start; margin-top: 1.5rem; }
 .card.install img { border-radius: 14px; flex: none; }
 .card.install h2 { margin-top: 0; }
-.card.install .steps { margin: .5rem 0 0; }
+
+/* Hinweis am Bildschirmrand (App installieren, Push einschalten) */
+#nudge { position: fixed; z-index: 1500; left: .75rem; right: .75rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); max-width: 460px; margin: 0 auto;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-l); padding: 1rem 1.1rem; }
+#nudge[hidden] { display: none; }
+#nudge p { margin: .5rem 0 0; }
+#nudge ol { margin: .6rem 0 0; padding-left: 1.3rem; }
+#nudge li { margin-bottom: .35rem; }
+#nudge li small { display: block; color: var(--muted); }
+#nudge li .icon { color: var(--brand-600); }
+.nudge-head { display: flex; align-items: center; gap: .7rem; padding-right: 2.2rem; line-height: 1.25; }
+.nudge-head img { border-radius: 10px; flex: none; }
+.nudge-x { position: absolute; top: .4rem; right: .4rem; width: var(--tap); height: var(--tap); display: grid; place-items: center;
+  border: 0; background: none; color: var(--muted); cursor: pointer; }
+.nudge-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .8rem; }
+body.has-nudge { padding-bottom: 15rem; }
+@media (max-width: 899px) { body.has-tabbar #nudge:not(.guide) { bottom: calc(var(--tabbar-h) + 1rem + env(safe-area-inset-bottom)); } }
+.nudge-arrow { position: absolute; pointer-events: none; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--sun-500); color: var(--brand-900); box-shadow: var(--shadow-l); animation: nudge-bob 1.2s ease-in-out infinite alternate; }
+.nudge-arrow .icon { width: 28px; height: 28px; }
+#nudge.at-bottom, #nudge.at-bottom-right { bottom: calc(3.4rem + env(safe-area-inset-bottom)); }
+.at-bottom .nudge-arrow, .at-bottom-right .nudge-arrow { top: calc(100% - 6px); }
+.at-bottom .nudge-arrow { left: calc(50% - 24px); }
+.at-bottom-right .nudge-arrow { right: 0; }
+#nudge.at-top-right { top: calc(3.4rem + env(safe-area-inset-top)); bottom: auto; margin-right: 0; }
+.at-top-right .nudge-arrow { bottom: calc(100% - 6px); right: 0; }
+.at-top-right .nudge-arrow .icon { transform: rotate(180deg); }
+@keyframes nudge-bob { to { translate: 0 5px; } }
+@media (prefers-reduced-motion: reduce) { .nudge-arrow { animation: none; } }
+/* Im Querformat sitzt der Teilen-Knopf am iPhone woanders */
+@media (orientation: landscape) and (max-height: 500px) { .nudge-arrow { display: none; } }
+@media print { #nudge { display: none; } }
 
 /* Benachrichtigungen */
 #nav .bell { position: relative; }

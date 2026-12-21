@@ -59,6 +59,9 @@ const ICONS = {
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"/>',
   message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  share: '<path d="M12 15V2M8 6l4-4 4 4"/><path d="M7 10H5v11h14V10h-2"/>',
+  dots: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+  arrow: '<path d="M12 3v17m-7-7 7 7 7-7"/>',
   edit: '<path d="M12 20h9"/><path d="M16.4 3.6a2 2 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
 };
 const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -164,6 +167,7 @@ async function render() {
   const legalPage = ['#/datenschutz', '#/impressum'].includes(route);
   try { await (needsConsent() && !legalPage ? viewConsent() : view()); } catch (e) { $app.innerHTML = `<div class="card error">${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);
+  updateNudge();
 }
 window.addEventListener('hashchange', render);
 // Beim Zurückkehren in die App neue Hinweise zeigen
@@ -1199,10 +1203,11 @@ async function currentPush() {
   try { return await (await swReady()).pushManager.getSubscription(); } catch (e) { return null; }
 }
 async function enablePush() {
-  const key = await api('/push/key');
-  if (!key) throw new Error('Push ist auf dem Server noch nicht eingerichtet.');
+  // Zuerst fragen: Das iPhone zeigt den Dialog nur unmittelbar nach dem Antippen, nicht erst nach einer Serverantwort
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') throw new Error('Benachrichtigungen sind für diese Seite blockiert. Bitte in den Browser-Einstellungen erlauben.');
+  const key = await api('/push/key');
+  if (!key) throw new Error('Push ist auf dem Server noch nicht eingerichtet.');
   const reg = await swReady();
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
@@ -1246,7 +1251,7 @@ async function bindNotifyCard() {
   const st = document.getElementById('pushstate'); const btn = document.getElementById('pushbtn');
   const show = (text, label) => { st.textContent = text; btn.hidden = !label; if (label) btn.textContent = label; };
   if (!pushSupported()) {
-    return show(isIOS() && !isStandalone() ? 'Auf dem iPhone erst die App zum Home-Bildschirm hinzufügen (siehe unten), dann hier einschalten.'
+    return show(isIOS() && !isStandalone() ? 'Auf dem iPhone erst die App zum Home-Bildschirm hinzufügen (siehe unten), dann dort einschalten.'
       : 'Dieser Browser unterstützt keine Push-Nachrichten.', '');
   }
   const refresh = async () => {
@@ -1258,7 +1263,7 @@ async function bindNotifyCard() {
   btn.addEventListener('click', async () => {
     btn.disabled = true;
     try {
-      if (await currentPush()) { await disablePush(); toast('Push ausgeschaltet.'); } else { await enablePush(); toast('Push eingeschaltet.'); }
+      if (await currentPush()) { await disablePush(); dismissNudge('push'); toast('Push ausgeschaltet.'); } else { await enablePush(); updateNudge(); toast('Push eingeschaltet.'); }
     } catch (e) { toast(e.message); }
     btn.disabled = false;
     refresh();
@@ -1268,15 +1273,56 @@ async function bindNotifyCard() {
 
 // ---------- Als App installieren (PWA) ----------
 let installPrompt = null;
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  updateNudge();
+  // Steht das Profil schon offen, dort den Knopf nachreichen
+  const card = document.querySelector('.card.install');
+  if (card) { card.outerHTML = installCard(); bindInstall(); }
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  dismissNudge('install');
+  toast('Installiert! Öffne das Elterntaxi ab jetzt über das Symbol auf dem Startbildschirm.');
+});
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = () => /android/i.test(navigator.userAgent);
+
+async function installApp() {
+  const p = installPrompt;
+  if (!p) return;
+  installPrompt = null; // Der Browser erlaubt den Dialog pro Ereignis nur einmal
+  p.prompt();
+  await p.userChoice;
+  dismissNudge('install');
+}
+
+// Apple erlaubt keinen Installationsknopf. Wo „Teilen“ sitzt, hängt von Gerät, Browser und Version ab.
+// at: Ecke, auf die der Pfeil zeigt (null = kein Pfeil)
+function iosInstallGuide() {
+  const ua = navigator.userAgent;
+  const add = `<li><span><b>„Zum Home-Bildschirm“</b> wählen (eventuell nach unten wischen), dann <b>„Hinzufügen“</b>.</span></li>`;
+  const share = (where) => `<li><span>${where} auf <b>Teilen</b> ${icon('share')} tippen.</span></li>`;
+  const otherBrowser = /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|DuckDuckGo/.test(ua);
+  if (!otherBrowser && (!/Safari\//.test(ua) || /FBAN|FBAV|Instagram/.test(ua))) {
+    return { at: null, steps: '<li><span>Diese Seite zuerst in <b>Safari</b> öffnen.</span></li><li><span>Dort erscheint die Anleitung noch einmal.</span></li>' };
+  }
+  if (/CriOS/.test(ua)) return { at: 'top-right', steps: share('Oben rechts in der Adresszeile') + add };
+  if (otherBrowser) return { at: null, steps: share('Im Menü des Browsers') + add };
+  if (!/iphone|ipod/i.test(ua)) return { at: 'top-right', steps: share('Oben rechts') + add };
+  if (Number((ua.match(/Version\/(\d+)/) || [])[1]) >= 26) {
+    return { at: 'bottom-right', steps: `<li><span>Unten rechts auf ${icon('dots')} und dann auf <b>Teilen</b> ${icon('share')} tippen.
+      <small>Kein ${icon('dots')} zu sehen? Dann ist ${icon('share')} unten in der Mitte.</small></span></li>${add}` };
+  }
+  return { at: 'bottom', steps: share('Unten in der Mitte') + add };
+}
 
 function installCard() {
   if (isStandalone()) return '';
-  const how = isIOS()
-    ? '<ol class="steps small"><li><span>In Safari unten auf <strong>Teilen</strong> tippen (Quadrat mit Pfeil).</span></li><li><span><strong>Zum Home-Bildschirm</strong> wählen.</span></li><li><span>Die App vom Home-Bildschirm aus öffnen – erst dann gehen auch Benachrichtigungen.</span></li></ol>'
-    : installPrompt ? '<button class="btn secondary" type="button" id="install">Jetzt installieren</button>'
+  const how = isIOS() ? '<button class="btn secondary" type="button" id="install-guide">So geht’s</button>'
+    : installPrompt ? `<button class="btn secondary" type="button" id="install">${icon('download')}App installieren</button>`
       : '<p class="small muted">Im Browser-Menü (⋮) „App installieren“ bzw. „Zum Startbildschirm hinzufügen“ wählen.</p>';
   return `<div class="card install"><img src="icons/icon-192.png" alt="" width="56" height="56">
     <div><h2>Elterntaxi als App</h2><p class="muted small">Mit eigenem Symbol auf dem Startbildschirm – schneller da und mit Benachrichtigungen.</p>${how}</div></div>`;
@@ -1284,7 +1330,74 @@ function installCard() {
 
 function bindInstall() {
   const b = document.getElementById('install');
-  if (b) b.addEventListener('click', async () => { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); });
+  if (b) b.addEventListener('click', async () => { await installApp(); render(); });
+  const g = document.getElementById('install-guide');
+  if (g) g.addEventListener('click', () => showNudge('install'));
+}
+
+// ---------- Hinweis am Bildschirmrand: App installieren bzw. danach Push einschalten ----------
+const nudgeKey = (kind) => `elterntaxi-hinweis-${kind}`;
+const nudgeSeen = {}; // falls der Browser keinen Speicher erlaubt, gilt das Wegklicken wenigstens bis zum Neuladen
+function nudgeDismissed(kind) {
+  try { return !!nudgeSeen[kind] || !!localStorage.getItem(nudgeKey(kind)); } catch (e) { return !!nudgeSeen[kind]; }
+}
+function dismissNudge(kind) {
+  nudgeSeen[kind] = true;
+  try { localStorage.setItem(nudgeKey(kind), '1'); } catch (e) { /* kein Speicher */ }
+  hideNudge(kind);
+}
+function hideNudge(kind) {
+  const el = document.getElementById('nudge');
+  if (kind && el.dataset.kind !== kind) return;
+  el.hidden = true;
+  el.dataset.kind = '';
+  document.body.classList.remove('has-nudge');
+}
+
+async function wantedNudge() {
+  if (needsConsent()) return null;
+  if (!isStandalone()) return !nudgeDismissed('install') && (isIOS() || (isAndroid() && installPrompt)) ? 'install' : null;
+  if (!state.user || nudgeDismissed('push') || !pushSupported() || Notification.permission === 'denied') return null;
+  return (await currentPush()) ? null : 'push';
+}
+
+async function updateNudge() {
+  const kind = await wantedNudge();
+  const el = document.getElementById('nudge');
+  if (!kind) hideNudge(); else if (el.dataset.kind !== kind) showNudge(kind);
+}
+
+function showNudge(kind) {
+  const el = document.getElementById('nudge');
+  const guide = kind === 'install' && isIOS() ? iosInstallGuide() : null;
+  const title = kind === 'push' ? 'Benachrichtigungen einschalten?' : guide ? 'Elterntaxi auf den Home-Bildschirm' : 'Elterntaxi als App';
+  const body = guide ? `<ol>${guide.steps}</ol><p class="small muted">Danach über das neue Symbol öffnen und dort einmal anmelden.</p>`
+    : kind === 'push' ? '<p>Du erfährst sofort, wenn dein Kind angekommen ist, sich eine Fahrt verspätet oder jemand bei dir bucht.</p>'
+      : '<p>Mit eigenem Symbol auf dem Startbildschirm und Benachrichtigungen.</p>';
+  const actions = guide ? '' : `<div class="nudge-actions"><button class="btn" type="button" data-go>${kind === 'push' ? `${icon('bell')}Einschalten` : `${icon('download')}App installieren`}</button>
+    <button class="btn ghost" type="button" data-close>Nicht jetzt</button></div>`;
+  el.className = guide ? `guide ${guide.at ? `at-${guide.at}` : ''}` : '';
+  el.dataset.kind = kind;
+  el.setAttribute('aria-label', title);
+  el.innerHTML = `<button class="nudge-x" type="button" data-close aria-label="Hinweis schließen">${icon('x')}</button>
+    <div class="nudge-head"><img src="icons/icon-192.png" alt="" width="40" height="40"><strong>${title}</strong></div>
+    ${body}${actions}${guide && guide.at ? `<span class="nudge-arrow">${icon('arrow')}</span>` : ''}`;
+  el.hidden = false;
+  document.body.classList.add('has-nudge');
+  el.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dismissNudge(kind)));
+  const go = el.querySelector('[data-go]');
+  if (!go) return;
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      if (kind === 'push') { await enablePush(); hideNudge('push'); toast('Benachrichtigungen sind eingeschaltet.'); } else await installApp();
+      if (location.hash.split('?')[0] === '#/profil') render();
+    } catch (e) {
+      toast(e.message);
+      if (Notification.permission === 'denied') hideNudge('push');
+    }
+    go.disabled = false;
+  });
 }
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
@@ -1441,7 +1554,8 @@ function viewPrivacy() {
       </ul>
 
       <h2>6. Speicher in deinem Browser</h2>
-      <p>Die App speichert im Browser deine Anmeldung (damit du angemeldet bleibst) und eine Kopie der Seite für schlechten Empfang.
+      <p>Die App speichert im Browser deine Anmeldung (damit du angemeldet bleibst), eine Kopie der Seite für schlechten Empfang
+        und welche Hinweise (z. B. „App installieren“) du weggeklickt hast.
         Das ist technisch notwendig (§ 25 Abs. 2 Nr. 2 TDDDG). Es gibt keine Cookies für Werbung oder Statistik.</p>
 
       <h2>7. Wie lange</h2>
