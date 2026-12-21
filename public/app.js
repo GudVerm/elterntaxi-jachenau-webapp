@@ -328,6 +328,7 @@ async function viewRides() {
   $app.innerHTML = `
     ${pageHead('Freie Plätze', 'Nur Autos mit freien Plätzen – ist eins voll, verschwindet es aus der Liste.',
       `<div class="row">${searchBtn}${state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : ''}</div>`)}
+    ${inviteTeaser()}
     <div data-weather></div>
     ${rides.length ? groupByDay(rides, (r) => rideCard(r, kids))
       : emptyState('car', 'Gerade keine freien Plätze', 'Sobald jemand eine Fahrt einstellt, erscheint sie hier. Oder sag Bescheid, wann ihr wohin müsst:',
@@ -836,6 +837,7 @@ function viewProfile() {
         ${u.is_driver ? '<span class="badge">Elterntaxi</span>' : ''}</div>
       <div class="contact">${esc(u.email)} · ${esc(u.phone)}</div></div>
     </div>
+    ${u.status === 'active' ? inviteTeaser() : ''}
     <h2 class="section-label">${icon('baby')}Meine Kinder</h2>
     ${state.children.length ? `<div class="card"><ul class="people">
       ${state.children.map((c) => `<li class="kid">${avatar(c.name)}<div class="who"><strong>${esc(c.name)}</strong>
@@ -855,9 +857,6 @@ function viewProfile() {
           </form></details>` : ''}</li>`).join('')}
       </ul></div>` : emptyState('baby', 'Noch keine Kinder hinterlegt', 'Füge unten dein erstes Kind hinzu.')}
     ${notifyCard()}
-    ${u.status === 'active' ? `<div class="card invite-teaser">${icon('qr', 'icon big')}<div><h2>Andere Eltern einladen</h2>
-      <p class="muted small">Link oder QR-Code für die WhatsApp-Gruppe oder den Elternabend – je mehr mitmachen, desto mehr Plätze.</p>
-      <a class="btn secondary small" href="#/einladen">${icon('userPlus')}Einladen</a></div></div>` : ''}
     ${installCard()}
     <div class="grid two" style="margin-top:1.5rem">
       <form class="card" id="kid">
@@ -1416,6 +1415,10 @@ function qrSvg(text, cell = 6) {
   qr.make();
   return qr.createSvgTag({ cellSize: cell, margin: cell * 4, scalable: true, alt: 'QR-Code zur Registrierung' });
 }
+
+// Auffälliger Verweis ganz oben auf „Fahrten“ und im Profil
+const inviteTeaser = () => `<a class="invite-teaser" href="#/einladen">${icon('userPlus', 'icon big')}
+  <span><strong>Eltern einladen</strong><small>Mehr Familien, mehr freie Plätze</small></span><span class="go" aria-hidden="true">›</span></a>`;
 
 function viewInvite() {
   const url = inviteUrl();
