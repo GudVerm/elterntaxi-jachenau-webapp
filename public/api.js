@@ -59,7 +59,8 @@ const ROUTES = [
       password: b.password,
       options: {
         emailRedirectTo: location.origin + location.pathname,
-        data: { name, phone: String(b.phone).trim(), is_driver: !!b.is_driver, children: b.children || [] },
+        data: { name, phone: String(b.phone).trim(), is_driver: !!b.is_driver, children: b.children || [],
+          privacy: true, privacy_version: b.privacy_version || null },
       },
     });
     if (error) throw new Error(authError(error));
@@ -75,6 +76,16 @@ const ROUTES = [
     const { error } = await sb.auth.updateUser({ password: b.new_password });
     if (error) throw new Error(authError(error));
     await sb.auth.signOut({ scope: 'others' });
+    return { ok: true };
+  }],
+  ['POST', /^\/me\/privacy$/, (b) => rpc('accept_privacy', { p_version: b.version })],
+  ['POST', /^\/me\/delete$/, async (b) => {
+    const { data: { user } } = await sb.auth.getUser();
+    if (!user) throw new Error('Bitte anmelden.');
+    const check = await sb.auth.signInWithPassword({ email: user.email, password: String(b.password || '') });
+    if (check.error) throw new Error('Das Passwort stimmt nicht.');
+    await rpc('delete_my_account');
+    await sb.auth.signOut({ scope: 'local' });
     return { ok: true };
   }],
   ['POST', /^\/children$/, (b) => rpc('add_child', { p_name: b.name, p_school_class: b.school_class || null, p_home_stop: b.home_stop || null })],
@@ -105,6 +116,12 @@ const ROUTES = [
     p_child_ids: (b.child_ids || []).map(Number), p_self: !!b.self })],
   ['DELETE', /^\/bookings\/(\d+)$/, (b, [id]) => rpc('cancel_booking', { p_booking_id: Number(id) })],
   ['GET', /^\/my$/, () => rpc('my_rides')],
+  ['GET', /^\/requests$/, () => rpc('list_requests')],
+  ['POST', /^\/requests$/, (b) => rpc('create_request', { p_from_stop: b.from_stop, p_to_stop: b.to_stop, p_depart_at: b.depart_at,
+    p_child_ids: (b.child_ids || []).map(Number), p_self: !!b.self, p_note: b.note || null })],
+  ['POST', /^\/requests\/(\d+)\/withdraw$/, (b, [id]) => rpc('withdraw_request', { p_request_id: Number(id) })],
+  ['POST', /^\/requests\/(\d+)\/offer$/, (b, [id]) => rpc('offer_for_request', { p_request_id: Number(id),
+    p_ride_id: b.ride_id ? Number(b.ride_id) : null, p_seats: b.seats ? Number(b.seats) : null, p_depart_at: b.depart_at || null })],
   ['GET', /^\/admin\/overview$/, () => rpc('admin_overview')],
   ['POST', /^\/admin\/users$/, async (b) => {
     const { data, error } = await sb.functions.invoke('admin-create-user', { body: b });

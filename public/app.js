@@ -50,6 +50,8 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  qr: '<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3M21 21v.01M12 7v3a2 2 0 0 1-2 2H7M3 12h.01M12 3h.01M12 16v.01M16 12h1M21 12v.01M12 21v-1"/>',
   edit: '<path d="M12 20h9"/><path d="M16.4 3.6a2 2 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
 };
 const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -94,6 +96,7 @@ async function refreshMe() {
   state.user = me.user;
   state.children = me.children || [];
   state.notify = me.notify || {};
+  state.privacy = me.privacy || null;
 }
 
 // ---------- Navigation ----------
@@ -107,6 +110,7 @@ function renderNav() {
     ? [['#/', 'Anmelden', 'Anmelden', 'login'], ['#/registrieren', 'Registrieren', 'Registrieren', 'userPlus'], ['#/route', 'Route & Karte', 'Karte', 'map']]
     : [['#/', 'Fahrten', 'Fahrten', 'car'],
       ...(u.status === 'active' && u.is_driver ? [['#/anbieten', 'Fahrt anbieten', 'Anbieten', 'plus', 'cta']] : []),
+      ...(u.status === 'active' && !u.is_driver ? [['#/suchen', 'Platz suchen', 'Suchen', 'search', 'cta']] : []),
       ['#/meine', 'Meine Fahrten', 'Meine', 'calendar'], ['#/route', 'Route & Karte', 'Karte', 'map'], ['#/profil', 'Profil & Kinder', 'Profil', 'user']];
   nav.innerHTML = primary.map(([h, t, , ic]) => `<a class="primary${h === route ? ' active' : ''}" href="${h}"${h === route ? ' aria-current="page"' : ''}>${icon(ic)}${t}</a>`).join('') +
     (u ? `<a class="extra bell${route === '#/hinweise' ? ' active' : ''}" href="#/hinweise" title="Benachrichtigungen" aria-label="Benachrichtigungen${state.notify.unread ? ` (${state.notify.unread} neu)` : ''}">${icon('bell')}${state.notify.unread ? `<span class="dot">${state.notify.unread > 9 ? '9+' : state.notify.unread}</span>` : ''}<span class="label">Hinweise</span></a>` : '') +
@@ -128,16 +132,22 @@ const routes = {
   '#/profil': () => viewProfile(),
   '#/admin': () => viewAdmin(),
   '#/hinweise': () => viewNotifications(),
+  '#/suchen': () => viewSearch(),
+  '#/einladen': () => viewInvite(),
+  '#/datenschutz': () => viewPrivacy(),
+  '#/impressum': () => viewImpressum(),
 };
+const PUBLIC_ROUTES = ['#/', '#/registrieren', '#/route', '#/einladen', '#/datenschutz', '#/impressum'];
 
 async function render() {
   if (state.user) { try { await refreshMe(); } catch (e) { /* ignore */ } }
   renderNav();
   const route = location.hash.split('?')[0] || '#/';
   const view = routes[route] || routes['#/'];
-  const needsLogin = !['#/', '#/registrieren', '#/route'].includes(route);
+  const needsLogin = !PUBLIC_ROUTES.includes(route);
   if (needsLogin && !state.user) { location.hash = '#/'; return; }
-  try { await view(); } catch (e) { $app.innerHTML = `<div class="card error">${esc(e.message)}</div>`; }
+  const legalPage = ['#/datenschutz', '#/impressum'].includes(route);
+  try { await (needsConsent() && !legalPage ? viewConsent() : view()); } catch (e) { $app.innerHTML = `<div class="card error">${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', render);
@@ -225,8 +235,9 @@ function viewRegister() {
       </div>
       <div class="card">
         <label class="check" style="margin-top:0"><input type="checkbox" name="privacy" required>
-          <span>Ich bin einverstanden, dass Name, E-Mail und Telefonnummer gespeichert und freigegebenen Eltern
-          bei gemeinsamen Fahrten angezeigt werden.</span></label>
+          <span>Ich habe die <a href="#/datenschutz" target="_blank" rel="noopener">Datenschutzerklärung</a> gelesen und willige ein,
+          dass meine Angaben und die meiner Kinder wie dort beschrieben gespeichert und freigegebenen Eltern bei gemeinsamen Fahrten
+          angezeigt werden.</span></label>
         <p class="error" role="alert"></p>
         <div class="form-actions"><button class="btn" type="submit">Registrieren</button>
           <a class="btn ghost" href="#/">Ich habe schon ein Konto</a></div>
@@ -242,7 +253,7 @@ function viewRegister() {
       if (d[`child_name_${i}`]) children.push({ name: d[`child_name_${i}`], school_class: d[`child_class_${i}`], home_stop: d[`child_stop_${i}`] });
     }
     const res = await api('/register', { method: 'POST', body: { name: d.name, email: d.email, phone: d.phone, password: d.password,
-      is_driver: !!d.is_driver, privacy: !!d.privacy, children } });
+      is_driver: !!d.is_driver, privacy: !!d.privacy, privacy_version: PRIVACY_VERSION, children } });
     if (res.confirm_email) {
       $app.innerHTML = `${pageHead('Fast geschafft', '')}<div class="card"><p>Wir haben dir eine E-Mail an <strong>${esc(d.email)}</strong>
         geschickt. Bitte klicke auf den Link darin. Danach prüfen zwei Admins deine Angaben.</p></div>`;
@@ -288,14 +299,19 @@ async function viewRides() {
     $app.innerHTML = `${pageHead('Fahrten')}${pendingNotice()}<p><a href="#/route">Route & Haltestellen ansehen</a></p>`;
     return;
   }
-  const rides = await api('/rides');
+  const [rides, reqs] = await Promise.all([api('/rides'), api('/requests')]);
   const kids = state.children.filter((c) => c.status === 'active');
+  const searchBtn = `<a class="btn secondary" href="#/suchen">${icon('search')}Platz suchen</a>`;
   $app.innerHTML = `
     ${pageHead('Freie Plätze', 'Nur Autos mit freien Plätzen – ist eins voll, verschwindet es aus der Liste.',
-      state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : '')}
+      `<div class="row">${searchBtn}${state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : ''}</div>`)}
     ${rides.length ? groupByDay(rides, (r) => rideCard(r, kids))
-      : emptyState('car', 'Gerade keine freien Plätze', 'Sobald jemand eine Fahrt einstellt, erscheint sie hier.',
-        state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Selbst eine Fahrt anbieten</a>` : '')}`;
+      : emptyState('car', 'Gerade keine freien Plätze', 'Sobald jemand eine Fahrt einstellt, erscheint sie hier. Oder sag Bescheid, wann ihr wohin müsst:',
+        `${searchBtn}${state.user.is_driver ? ` <a class="btn" href="#/anbieten">${icon('plus')}Selbst eine Fahrt anbieten</a>` : ''}`)}
+    ${rides.length ? `<p class="search-hint">${icon('search')}Nichts Passendes dabei? <a href="#/suchen">Platz suchen</a> – die Elterntaxis bekommen Bescheid.</p>` : ''}
+    ${reqs.others.length ? `<h2 class="section-label requests-head">${icon('search')}Gesucht – kannst du mitnehmen?
+      <span class="count">${reqs.others.length}</span></h2>${groupByDay(reqs.others, requestCard)}` : ''}`;
+  bindRequestCards(viewRides);
   $app.querySelectorAll('form.book').forEach((f) => {
     const btn = f.querySelector('button[type=submit]');
     const update = () => {
@@ -470,10 +486,11 @@ function seriesCard(x) {
 // ---------- Meine Fahrten ----------
 async function viewMine() {
   if (state.user.status !== 'active') { $app.innerHTML = `${pageHead('Meine Fahrten')}${pendingNotice()}`; return; }
-  const [my, series] = await Promise.all([api('/my'), state.user.is_driver ? api('/series') : []]);
+  const [my, series, reqs] = await Promise.all([api('/my'), state.user.is_driver ? api('/series') : [], api('/requests')]);
   const dayMeta = (iso) => `<span>${icon('calendar')}${esc(shortDay(iso))}</span>`;
   $app.innerHTML = `
-    ${pageHead('Meine Fahrten')}
+    ${pageHead('Meine Fahrten', '', `<a class="btn secondary" href="#/suchen">${icon('search')}Platz suchen</a>`)}
+    ${reqs.mine.length ? `<h2 class="section-label">${icon('search')}Meine Gesuche</h2>${reqs.mine.map(myRequestCard).join('')}` : ''}
     ${series.length ? `<h2 class="section-label">${icon('repeat')}Regelmäßige Fahrten</h2>${series.map(seriesCard).join('')}` : ''}
     <h2 class="section-label">${icon('steering')}Ich fahre</h2>
     ${my.driving.length ? my.driving.map((r) => `<article class="card ride">
@@ -504,6 +521,10 @@ async function viewMine() {
   $app.querySelectorAll('[data-unbook]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Buchung wirklich stornieren?')) return;
     try { await api(`/bookings/${b.dataset.unbook}`, { method: 'DELETE' }); toast('Buchung storniert.'); viewMine(); } catch (e) { toast(e.message); }
+  }));
+  $app.querySelectorAll('[data-withdraw]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Gesuch zurückziehen?')) return;
+    try { await api(`/requests/${b.dataset.withdraw}/withdraw`, { method: 'POST' }); toast('Gesuch zurückgezogen.'); viewMine(); } catch (e) { toast(e.message); }
   }));
   $app.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm(`Fahrt am ${b.dataset.label} absagen?`)) return;
@@ -596,6 +617,9 @@ function viewProfile() {
           </form></details>` : ''}</li>`).join('')}
       </ul></div>` : emptyState('baby', 'Noch keine Kinder hinterlegt', 'Füge unten dein erstes Kind hinzu.')}
     ${notifyCard()}
+    ${u.status === 'active' ? `<div class="card invite-teaser">${icon('qr', 'icon big')}<div><h2>Andere Eltern einladen</h2>
+      <p class="muted small">Link oder QR-Code für die WhatsApp-Gruppe oder den Elternabend – je mehr mitmachen, desto mehr Plätze.</p>
+      <a class="btn secondary small" href="#/einladen">${icon('userPlus')}Einladen</a></div></div>` : ''}
     ${installCard()}
     <div class="grid two" style="margin-top:1.5rem">
       <form class="card" id="kid">
@@ -615,8 +639,11 @@ function viewProfile() {
         <div class="form-actions"><button class="btn secondary" type="submit">${icon('key')}Passwort ändern</button></div>
       </form>
     </div>
-    <div class="form-actions" style="margin-top:1rem"><button class="btn ghost" type="button" id="logout2">${icon('logout')}Abmelden</button></div>`;
+    <div class="form-actions" style="margin-top:1rem"><button class="btn ghost" type="button" id="logout2">${icon('logout')}Abmelden</button></div>
+    ${deleteAccountCard()}
+    <p class="small muted"><a href="#/datenschutz">Datenschutzerklärung</a> · <a href="#/impressum">Impressum</a></p>`;
   bindInstall();
+  bindDeleteAccount();
   bindNotifyCard();
   document.getElementById('logout2').addEventListener('click', () => document.getElementById('logout').click());
   $app.querySelectorAll('form[data-kid]').forEach((f) => bindForm(f, async (d) => {
@@ -719,7 +746,7 @@ async function viewAdmin() {
   };
 
   const open = pendU.length + pendC.length;
-  $app.innerHTML = `${pageHead('Admin-Bereich')}
+  $app.innerHTML = `${pageHead('Admin-Bereich', '', `<a class="btn secondary" href="#/einladen">${icon('qr')}Eltern einladen</a>`)}
     <div class="tabs" role="tablist">${[['offen', `Offen${open ? `<span class="count">${open}</span>` : ''}`], ['eltern', 'Eltern'], ['kinder', 'Kinder'], ['ferien', 'Ferien']]
       .map(([k, t]) => `<button role="tab" aria-selected="${k === adminTab}" data-tab="${k}" class="${k === adminTab ? 'active' : ''}">${t}</button>`).join('')}</div>
     <div id="tab" role="tabpanel">${tabs[adminTab]()}</div>`;
@@ -772,7 +799,7 @@ async function viewNotifications() {
     return `${shortDay(iso)}, ${fmtClock(iso)}`;
   };
   const KIND_ICON = { booking: 'userPlus', unbooked: 'x', removed: 'x', cancelled: 'ban', new_ride: 'car', new_series: 'repeat',
-    picked_up: 'car', arrived: 'check', approved: 'shield' };
+    picked_up: 'car', arrived: 'check', approved: 'shield', new_request: 'search', request_matched: 'check' };
   $app.innerHTML = `${pageHead('Benachrichtigungen', '', `<a class="btn ghost" href="#/profil">${icon('bell')}Einstellungen</a>`)}
     ${list.length ? `<div class="card"><ul class="people notif-list">${list.map((n) => `<li class="${n.read ? '' : 'unread'} k-${esc(n.kind)}">
       <span class="avatar notif-ic" aria-hidden="true">${icon(KIND_ICON[n.kind] || 'bell')}</span>
@@ -888,6 +915,326 @@ function bindInstall() {
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+// ---------- Eltern einladen (Link und QR-Code) ----------
+const inviteUrl = () => `${location.origin}${location.pathname}#/registrieren`;
+const INVITE_TEXT = 'Hallo! Für die Fahrten zur Schule nutzen wir das Elterntaxi Jachenau: Wer fährt, stellt freie Plätze ein, '
+  + 'die anderen buchen ihre Kinder mit einem Tipp ein. Hier einmal registrieren (zwei Admins schalten dich dann frei):';
+
+function qrSvg(text, cell = 6) {
+  if (!window.qrcode) return '';
+  const qr = window.qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  return qr.createSvgTag({ cellSize: cell, margin: cell * 4, scalable: true, alt: 'QR-Code zur Registrierung' });
+}
+
+function viewInvite() {
+  const url = inviteUrl();
+  const wa = `https://wa.me/?text=${encodeURIComponent(`${INVITE_TEXT} ${url}`)}`;
+  $app.innerHTML = `
+    ${pageHead('Eltern einladen', 'Link oder QR-Code teilen – zum Beispiel in der WhatsApp-Gruppe der Klasse oder am Elternabend.')}
+    <div class="grid two invite">
+      <div class="card">
+        <h2>Einladungslink</h2>
+        <p class="muted small">Führt direkt zur Registrierung. Wer sich anmeldet, wird wie immer von zwei Admins geprüft.</p>
+        <div class="copy-row"><input id="invurl" value="${esc(url)}" readonly aria-label="Einladungslink">
+          <button class="btn secondary" type="button" id="copy">Kopieren</button></div>
+        <div class="form-actions">
+          <a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener">${icon('note')}Per WhatsApp teilen</a>
+          ${navigator.share ? `<button class="btn ghost" type="button" id="share">${icon('userPlus')}Teilen …</button>` : ''}
+        </div>
+        <h3>Vorlage für die Nachricht</h3>
+        <p class="small pre invite-text">${esc(INVITE_TEXT)}\n${esc(url)}</p>
+      </div>
+      <div class="card qr-card">
+        <h2>QR-Code</h2>
+        <div class="qr" id="qr">${qrSvg(url) || '<p class="muted">QR-Code konnte nicht erzeugt werden.</p>'}</div>
+        <p class="muted small">Mit der Handykamera scannen. Zum Ausdrucken als Aushang für Schule, Kindergarten oder Elternabend:</p>
+        <div class="form-actions"><button class="btn" type="button" id="print">Aushang drucken</button></div>
+      </div>
+    </div>
+    <section class="poster" aria-hidden="true">
+      <img src="favicon.svg" alt="" width="90" height="90">
+      <h1>Elterntaxi Jachenau</h1>
+      <p class="lead">Gemeinsam zur Schule – freie Plätze im Auto teilen.</p>
+      <div class="qr">${qrSvg(url, 10)}</div>
+      <ol>
+        <li>QR-Code mit der Handykamera scannen</li>
+        <li>Einmal mit Namen, E-Mail und Telefonnummer registrieren</li>
+        <li>Nach der Freigabe durch zwei Admins Fahrten anbieten oder Plätze buchen</li>
+      </ol>
+      <p class="url">${esc(url)}</p>
+    </section>`;
+  document.getElementById('copy').addEventListener('click', async () => {
+    const inp = document.getElementById('invurl');
+    try { await navigator.clipboard.writeText(url); } catch (e) { inp.select(); document.execCommand('copy'); }
+    toast('Link kopiert.');
+  });
+  const sh = document.getElementById('share');
+  if (sh) sh.addEventListener('click', () => navigator.share({ title: 'Elterntaxi Jachenau', text: INVITE_TEXT, url }).catch(() => {}));
+  document.getElementById('print').addEventListener('click', () => window.print());
+}
+
+// ---------- Impressum & Datenschutz ----------
+const LEGAL = window.ELTERNTAXI_LEGAL || {};
+const PRIVACY_VERSION = LEGAL.privacyVersion || '2026-12-21';
+const legal = (k, label) => (LEGAL[k] ? esc(LEGAL[k]) : `<mark class="todo">[${esc(label)}]</mark>`);
+const legalMail = () => (LEGAL.email ? `<a href="mailto:${esc(LEGAL.email)}">${esc(LEGAL.email)}</a>` : legal('email', 'E-Mail-Adresse'));
+const legalAddress = () => `${legal('name', 'Name der verantwortlichen Person')}<br>${legal('street', 'Straße und Hausnummer')}<br>${legal('city', 'PLZ und Ort')}`;
+
+function viewImpressum() {
+  $app.innerHTML = `${pageHead('Impressum')}
+    <article class="card legal">
+      <h2>Angaben gemäß § 5 DDG</h2>
+      <p>${legalAddress()}</p>
+      <h2>Kontakt</h2>
+      <p>E-Mail: ${legalMail()}${LEGAL.phone ? `<br>Telefon: ${esc(LEGAL.phone)}` : ''}</p>
+      <h2>Worum es geht</h2>
+      <p>Das Elterntaxi Jachenau ist eine private, nicht-kommerzielle Initiative von Eltern für Eltern. Die App vermittelt nur
+        den Kontakt: Die Fahrten sind private, unentgeltliche Gefälligkeitsfahrten. Verantwortlich für die einzelne Fahrt ist das
+        jeweilige Elternteil, das fährt.</p>
+      <h2>Haftung für Links</h2>
+      <p>Für Inhalte externer Seiten, auf die wir verlinken (z. B. OpenStreetMap), sind deren Betreiber verantwortlich.</p>
+      <p><a href="#/datenschutz">Zur Datenschutzerklärung</a></p>
+    </article>`;
+}
+
+function viewPrivacy() {
+  $app.innerHTML = `${pageHead('Datenschutzerklärung', `Stand: ${esc(new Date(PRIVACY_VERSION).toLocaleDateString('de-DE'))}`)}
+    <article class="card legal">
+      <h2>1. Wer ist verantwortlich?</h2>
+      <p>${legalAddress()}<br>E-Mail: ${legalMail()}</p>
+      <p>Das Elterntaxi Jachenau ist eine private, unentgeltliche Mitfahrbörse von Eltern für Eltern. Wir verwenden deine Daten
+        nur, damit Eltern gemeinsame Fahrten zur Schule und zurück organisieren können. Keine Werbung, kein Tracking, kein Verkauf von Daten.</p>
+
+      <h2>2. Welche Daten wir speichern</h2>
+      <ul>
+        <li><strong>Dein Konto:</strong> Vor- und Nachname, E-Mail-Adresse, Telefonnummer, Passwort (nur verschlüsselt als Prüfwert),
+          ob du als Elterntaxi fährst, Rolle (Elternteil/Admin), Zeitpunkt deiner Einwilligung.</li>
+        <li><strong>Deine Kinder:</strong> Name, Klasse/Schule und Einstiegshaltestelle (freiwillig), außerdem freiwillig: ob ein Kindersitz nötig ist,
+          Hinweise für den Fahrer und ein Notfallkontakt (Name und Telefonnummer).</li>
+        <li><strong>Fahrten:</strong> angebotene Fahrten, Buchungen, Mitfahrgesuche, Absagen mit Grund und die Abholbestätigung
+          (Uhrzeit „eingestiegen“ und „angekommen“).</li>
+        <li><strong>Freigaben:</strong> welcher Admin wann ein Konto oder Kind freigegeben oder abgelehnt hat (Vier-Augen-Prinzip).</li>
+        <li><strong>Benachrichtigungen:</strong> die Nachrichten in der App, deine Einstellungen dazu und – wenn du Push einschaltest – die
+          Push-Adresse deines Geräts.</li>
+        <li><strong>Technische Daten:</strong> Beim Aufruf der Seite verarbeiten unsere Dienstleister deine IP-Adresse, Zeitpunkt und Browser,
+          um die Seite auszuliefern und vor Missbrauch zu schützen.</li>
+      </ul>
+
+      <h2>3. Wofür und auf welcher Grundlage</h2>
+      <ul>
+        <li>Teilnahme an der Mitfahrbörse (Konto, Kinder, Fahrten, Benachrichtigungen): deine Einwilligung bei der Registrierung
+          (Art. 6 Abs. 1 lit. a DSGVO) und die Nutzung der Mitfahrbörse, um die du uns bittest (Art. 6 Abs. 1 lit. b DSGVO).</li>
+        <li>Hinweise zu einem Kind können Gesundheitsangaben enthalten (z. B. eine Allergie). Diese sind freiwillig; mit dem Speichern
+          willigst du ausdrücklich ein, dass der Fahrer, bei dem dein Kind eingebucht ist, sie sieht (Art. 9 Abs. 2 lit. a DSGVO).</li>
+        <li>Die Daten deiner Kinder gibst du als sorgeberechtigtes Elternteil an.</li>
+        <li>Technische Daten: berechtigtes Interesse an einem sicheren Betrieb (Art. 6 Abs. 1 lit. f DSGVO).</li>
+      </ul>
+      <p>Name, E-Mail und Telefonnummer brauchen wir, damit sich die Eltern kennen und erreichen können – das dient der Sicherheit der Kinder.
+        Ohne diese Angaben ist eine Teilnahme nicht möglich.</p>
+
+      <h2>4. Wer sieht was</h2>
+      <ul>
+        <li><strong>Admins</strong> (mindestens zwei Eltern) sehen alle Angaben zu Konten und Kindern, um sie zu prüfen und freizugeben.</li>
+        <li><strong>Freigegebene Eltern</strong> sehen bei Fahrten den Namen des Fahrers und bei Mitfahrgesuchen den Namen der suchenden Person.
+          Auf der Startseite stehen die Vornamen der Eltern, die am häufigsten fahren.</li>
+        <li><strong>Der Fahrer</strong> sieht bei seinen Fahrten Namen und Telefonnummer der Eltern sowie die Namen, Hinweise und den
+          Notfallkontakt der eingebuchten Kinder.</li>
+        <li><strong>Wer mitfährt</strong>, sieht Name und Telefonnummer des Fahrers.</li>
+      </ul>
+
+      <h2>5. Dienstleister</h2>
+      <p>Wir geben keine Daten an Dritte weiter. Für den Betrieb nutzen wir diese Dienstleister, die die Daten nur in unserem Auftrag verarbeiten:</p>
+      <ul>
+        <li><strong>Supabase</strong> (Supabase Inc., USA): Datenbank und Anmeldung. Die Daten liegen auf Servern in Irland (EU).
+          Vertrag zur Auftragsverarbeitung mit EU-Standardvertragsklauseln.</li>
+        <li><strong>GitHub Pages</strong> (GitHub Inc., USA): liefert die Webseite aus und verarbeitet dabei deine IP-Adresse.
+          GitHub ist nach dem EU-US Data Privacy Framework zertifiziert.</li>
+        <li><strong>OpenStreetMap</strong> (OpenStreetMap Foundation, Großbritannien): Kartenbilder auf der Seite „Route &amp; Karte“.
+          Beim Laden der Karte wird deine IP-Adresse übertragen. Für Großbritannien gilt ein Angemessenheitsbeschluss der EU.</li>
+        <li><strong>Push-Dienst deines Browsers</strong> (z. B. Google, Apple, Mozilla): nur wenn du Push einschaltest. Die Nachrichten
+          werden verschlüsselt übertragen.</li>
+        <li><strong>E-Mail-Versand</strong> (Brevo, Sendinblue GmbH, Berlin): nur wenn E-Mail-Benachrichtigungen eingerichtet sind
+          und du sie eingeschaltet hast.</li>
+      </ul>
+
+      <h2>6. Speicher in deinem Browser</h2>
+      <p>Die App speichert im Browser deine Anmeldung (damit du angemeldet bleibst) und eine Kopie der Seite für schlechten Empfang.
+        Das ist technisch notwendig (§ 25 Abs. 2 Nr. 2 TDDDG). Es gibt keine Cookies für Werbung oder Statistik.</p>
+
+      <h2>7. Wie lange</h2>
+      <p>Deine Daten bleiben gespeichert, bis du dein Konto löschst. Benachrichtigungen werden nach 60 Tagen automatisch gelöscht,
+        Push-Anmeldungen beim Ausschalten. Abgelehnte oder deaktivierte Konten löschen die Admins, wenn sie nicht mehr gebraucht werden.</p>
+
+      <h2>8. Deine Rechte</h2>
+      <p>Du hast das Recht auf Auskunft (Art. 15 DSGVO), Berichtigung (Art. 16), Löschung (Art. 17), Einschränkung (Art. 18),
+        Datenübertragbarkeit (Art. 20) und Widerspruch (Art. 21). Deine Einwilligung kannst du jederzeit mit Wirkung für die Zukunft
+        widerrufen (Art. 7 Abs. 3).</p>
+      <p><strong>Konto löschen:</strong> Unter <a href="#/profil">Profil</a> → „Konto löschen“ entfernst du dein Konto mit allen Kindern,
+        Fahrten, Buchungen und Gesuchen sofort. Kommende Fahrten werden abgesagt und die gebuchten Eltern informiert.
+        Für alles andere schreib uns an ${legalMail()}.</p>
+      <p>Du kannst dich außerdem bei der Datenschutzaufsicht beschweren, in Bayern beim Bayerischen Landesamt für Datenschutzaufsicht,
+        Promenade 18, 91522 Ansbach, <a href="https://www.lda.bayern.de" target="_blank" rel="noopener">www.lda.bayern.de</a>.</p>
+      <p><a href="#/impressum">Zum Impressum</a></p>
+    </article>`;
+}
+
+// Einwilligung nachholen (von Admins angelegte Konten, Registrierungen vor Einführung, neue Fassung)
+const needsConsent = () => state.user && (!state.privacy || !state.privacy.accepted_at || state.privacy.version !== PRIVACY_VERSION);
+function viewConsent() {
+  const update = state.privacy && state.privacy.accepted_at;
+  $app.innerHTML = `${pageHead(update ? 'Datenschutzerklärung aktualisiert' : 'Kurz zustimmen, dann geht’s los')}
+    <form class="card" id="consent" style="max-width:640px">
+      <p>${update ? 'Wir haben die Datenschutzerklärung geändert. Bitte lies sie und stimme erneut zu.'
+        : 'Bevor du die App nutzt, lies bitte die Datenschutzerklärung und stimme zu.'}</p>
+      <p><a href="#/datenschutz" target="_blank" rel="noopener">${icon('shield')} Datenschutzerklärung öffnen</a></p>
+      <label class="check"><input type="checkbox" name="ok" required> <span>Ich habe die Datenschutzerklärung gelesen und willige ein, dass
+        meine Angaben und die meiner Kinder wie dort beschrieben gespeichert und freigegebenen Eltern bei gemeinsamen Fahrten angezeigt werden.</span></label>
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn" type="submit">Zustimmen</button>
+        <button class="btn ghost" type="button" id="nope">Nicht zustimmen und abmelden</button></div>
+    </form>`;
+  bindForm(document.getElementById('consent'), async () => {
+    await api('/me/privacy', { method: 'POST', body: { version: PRIVACY_VERSION } });
+    await refreshMe();
+    render();
+  });
+  document.getElementById('nope').addEventListener('click', () => document.getElementById('logout').click());
+}
+
+function deleteAccountCard() {
+  return `<details class="card danger-zone"><summary><strong>${icon('ban')}Konto löschen</strong></summary>
+    <form id="delacc">
+      <p class="small">Dein Konto, deine Kinder, Fahrten, Buchungen, Gesuche und Benachrichtigungen werden <strong>sofort und endgültig</strong> gelöscht.
+        Kommende Fahrten, die du anbietest, werden abgesagt; die gebuchten Eltern bekommen eine Nachricht.</p>
+      <label>Zur Bestätigung dein Passwort<input type="password" name="password" autocomplete="current-password" required></label>
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn danger" type="submit">${icon('ban')}Konto endgültig löschen</button></div>
+    </form></details>`;
+}
+function bindDeleteAccount() {
+  const f = document.getElementById('delacc');
+  if (!f) return;
+  bindForm(f, async (d) => {
+    if (!confirm('Konto wirklich endgültig löschen? Das lässt sich nicht rückgängig machen.')) return;
+    const sub = await currentPush();
+    await api('/me/delete', { method: 'POST', body: d });
+    if (sub) sub.unsubscribe().catch(() => {});
+    state.user = null;
+    location.hash = '#/';
+    render();
+    toast('Dein Konto wurde gelöscht.');
+  });
+}
+
+// ---------- Mitfahrgesuche ----------
+function nextMorning() {
+  const d = new Date(); d.setHours(7, 15, 0, 0);
+  if (d.getTime() < Date.now() + 30 * 60e3) d.setDate(d.getDate() + 1);
+  while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
+  return d;
+}
+
+function viewSearch() {
+  if (state.user.status !== 'active') { $app.innerHTML = `${pageHead('Platz suchen')}${pendingNotice()}`; return; }
+  const kids = state.children.filter((c) => c.status === 'active');
+  const home = (kids.find((c) => c.home_stop) || {}).home_stop || 'jachenau-post';
+  $app.innerHTML = `
+    ${pageHead('Platz suchen', 'Kein passendes Auto dabei? Sag Bescheid, wann ihr wohin müsst – die Elterntaxis an deinen Haltestellen bekommen eine Nachricht.')}
+    <form class="card" id="search" style="max-width:640px">
+      <h2>Strecke</h2>
+      <div class="route-pick">
+        <div class="fields">
+          <label>Von<select name="from_stop" required>${stopOptions(home)}</select></label>
+          <label>Nach<select name="to_stop" required>${stopOptions(home === 'lenggries-schule' ? 'jachenau-post' : 'lenggries-schule')}</select></label>
+        </div>
+        <button class="icon-btn" type="button" id="swap" title="Richtung tauschen" aria-label="Richtung tauschen">${icon('swap')}</button>
+      </div>
+      <label>Wann? <span class="hint">gewünschte Abfahrt</span><input type="datetime-local" name="depart_at" value="${localInputValue(nextMorning())}" required></label>
+      <fieldset><legend class="small muted">Wer muss mit?</legend>
+        <div class="chips">${kids.map((c) => `<label class="chip"><input type="checkbox" name="c_${c.id}"${kids.length === 1 ? ' checked' : ''}><span>${esc(c.name)}</span></label>`).join('')}
+          <label class="chip"><input type="checkbox" name="self"><span>ich selbst</span></label></div></fieldset>
+      ${kids.length ? '' : '<p class="small muted">Noch kein freigegebenes Kind – unter <a href="#/profil">Profil</a> anlegen.</p>'}
+      <label>Hinweis <span class="hint">optional</span><input name="note" maxlength="300" placeholder="z. B. muss um 7:45 an der Schule sein"></label>
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn" type="submit">${icon('search')}Gesuch einstellen</button></div>
+    </form>`;
+  const f = document.getElementById('search');
+  document.getElementById('swap').addEventListener('click', () => {
+    const a = f.from_stop.value; f.from_stop.value = f.to_stop.value; f.to_stop.value = a;
+  });
+  bindForm(f, async (d) => {
+    const child_ids = Object.keys(d).filter((k) => k.startsWith('c_')).map((k) => Number(k.slice(2)));
+    await api('/requests', { method: 'POST', body: { from_stop: d.from_stop, to_stop: d.to_stop, note: d.note,
+      depart_at: new Date(d.depart_at).toISOString(), child_ids, self: !!d.self } });
+    toast('Gesuch eingestellt. Sobald dich jemand mitnimmt, bekommst du eine Nachricht.');
+    location.hash = '#/meine';
+  });
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// Gesuch anderer Eltern, für Elterntaxis in der Übersicht
+function requestCard(q) {
+  const who = q.children ? plural(q.children, 'Kind', 'Kinder') + (q.self ? ' + Elternteil' : '') : 'Elternteil';
+  const seats = `<div class="seats want"><strong>${plural(q.seats, 'Platz', 'Plätze')}</strong><small>gesucht</small></div>`;
+  const body = rideBody({ ...q, driver_name: '' }, seats, `<span>${icon('user')}${esc(q.requester_name)} · ${esc(who)}</span>`);
+  const fits = q.my_rides.map((r) => `<button type="button" class="btn small" data-offer="${q.id}" data-ride="${r.id}">
+      ${icon('check')}In meiner Fahrt um ${esc(fmtClock(r.depart_at))} mitnehmen</button>`).join('');
+  return `<article class="card ride request">${body}
+    <div class="ride-foot">
+      ${fits ? `<div class="actions">${fits}</div>` : ''}
+      <details class="offer"${fits ? '' : ' open'}><summary>${icon('plus')}${fits ? 'Oder eine neue Fahrt anbieten' : 'Ich kann fahren'}</summary>
+        <form class="offer-form" data-id="${q.id}">
+          <div class="grid two">
+            <label>Abfahrt<input type="datetime-local" name="depart_at" value="${localInputValue(new Date(q.depart_at))}" required></label>
+            <label>Plätze im Auto <span class="hint">mind. ${q.seats}</span><input type="number" name="seats" min="${q.seats}" max="8" value="${q.seats}" inputmode="numeric" required></label>
+          </div>
+          <p class="small muted">${q.children ? 'Die Kinder werden' : `${esc(q.requester_name.split(' ')[0])} wird`} direkt eingebucht, ${esc(q.requester_name.split(' ')[0])} bekommt deine Telefonnummer. Weitere freie Plätze sehen die anderen Eltern.</p>
+          <p class="error" role="alert"></p>
+          <div class="actions"><button class="btn" type="submit">Mitnehmen</button></div>
+        </form></details>
+    </div></article>`;
+}
+
+function bindRequestCards(reload) {
+  $app.querySelectorAll('[data-offer]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      await api(`/requests/${b.dataset.offer}/offer`, { method: 'POST', body: { ride_id: b.dataset.ride } });
+      toast('Eingebucht – die Familie bekommt eine Nachricht.');
+      reload();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  }));
+  $app.querySelectorAll('form.offer-form').forEach((f) => bindForm(f, async (d) => {
+    await api(`/requests/${f.dataset.id}/offer`, { method: 'POST', body: { seats: Number(d.seats), depart_at: new Date(d.depart_at).toISOString() } });
+    toast('Fahrt eingestellt und eingebucht – die Familie bekommt eine Nachricht.');
+    reload();
+  }));
+}
+
+// Eigene Gesuche unter „Meine Fahrten“
+function myRequestCard(q) {
+  const who = [...q.child_names, ...(q.self ? ['ich selbst'] : [])].join(', ');
+  let state_ = '';
+  if (q.status === 'open') {
+    state_ = `<div class="notice">${icon('search')}<div><strong>Wartet auf ein Elterntaxi</strong>
+      <p>Die Elterntaxis an diesen Haltestellen wurden benachrichtigt.</p></div></div>
+      <div class="form-actions"><button class="btn ghost small" data-withdraw="${q.id}">${icon('x')}Gesuch zurückziehen</button></div>`;
+  } else if (q.ride_status === 'cancelled') {
+    state_ = `<div class="notice cancel-note">${icon('ban')}<div><strong>Die Fahrt wurde abgesagt.</strong>
+      <p><a href="#/suchen">Neues Gesuch einstellen</a></p></div></div>`;
+  } else if (q.status === 'matched') {
+    state_ = `<p class="small"><span class="badge active">${icon('check')}Gefunden</span>
+      ${esc(q.driver_name || 'Ein Elterntaxi')} nimmt euch ${q.ride_depart_at ? `um ${esc(fmtClock(q.ride_depart_at))} ` : ''}mit – Details unten unter „Ich bin eingebucht“.</p>`;
+  }
+  return `<article class="card ride request">
+    ${rideBody({ ...q, driver_name: '' }, `<div class="seats want"><strong>${plural(q.seats, 'Platz', 'Plätze')}</strong><small>gesucht</small></div>`,
+      `<span>${icon('calendar')}${esc(shortDay(q.depart_at))}</span><span>${icon('user')}${esc(who)}</span>`)}
+    <div class="ride-foot">${state_}</div></article>`;
 }
 
 // ---------- Start ----------

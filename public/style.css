@@ -91,8 +91,8 @@ h3 { font-size: 1rem; font-weight: 700; margin: 0 0 .5rem; }
   #tabbar a.active { color: var(--brand-700); }
   #tabbar a.active .icon { background: var(--brand-100); border-radius: 999px; padding: 2px 12px; width: 50px; box-sizing: content-box; height: 22px; }
   #tabbar a.cta .icon { color: var(--brand-700); }
-  body.has-tabbar main { padding-bottom: calc(var(--tabbar-h) + 2rem + env(safe-area-inset-bottom)); }
-  body.has-tabbar #toast { bottom: calc(var(--tabbar-h) + 1rem + env(safe-area-inset-bottom)); }
+  body.has-tabbar main { padding-bottom: 1.5rem; }
+    body.has-tabbar #toast { bottom: calc(var(--tabbar-h) + 1rem + env(safe-area-inset-bottom)); }
 }
 
 /* ---------- Layout ---------- */
@@ -379,3 +379,55 @@ legend { font-weight: 650; font-size: .92rem; padding: 0; margin-bottom: .45rem;
 [hidden] { display: none !important; }
 .people li.kid { flex-wrap: wrap; }
 .people li.kid .kid-edit { flex-basis: 100%; padding-left: calc(38px + .75rem); margin-top: 0; }
+
+/* ---------- Mitfahrgesuche ---------- */
+.search-hint { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; color: var(--muted); font-size: .92rem; margin: .25rem 0 1.25rem; }
+.search-hint .icon { width: 1.05em; height: 1.05em; }
+.requests-head .count { display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; padding: 0 .35em; margin-left: .35rem;
+  border-radius: 999px; background: var(--sun-500); color: var(--brand-900); font-size: .8rem; }
+.card.request { border-left: 4px solid var(--sun-500); }
+.seats.want strong { color: var(--sun-800); }
+details.offer { margin-top: .6rem; }
+details.offer summary { cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; color: var(--brand-700);
+  min-height: var(--tap); }
+details.offer summary .icon { width: 1.1em; height: 1.1em; }
+details.offer form { margin-top: .25rem; }
+
+/* ---------- Einladen ---------- */
+.copy-row { display: flex; gap: .5rem; }
+.copy-row input { flex: 1; min-width: 0; font-size: .9rem; }
+.btn.wa { background: #1f8a4c; border-color: #1f8a4c; }
+.btn.wa:hover { background: #176b3b; border-color: #176b3b; }
+.invite-text { background: var(--bg); border-radius: var(--radius-s); padding: .75rem .9rem; white-space: pre-line; }
+.qr-card { text-align: center; }
+.qr svg { width: min(260px, 100%); height: auto; display: block; margin: .5rem auto; }
+.qr-card .form-actions { justify-content: center; }
+.invite-teaser { display: flex; gap: 1rem; align-items: flex-start; margin-top: 1.5rem; }
+.invite-teaser h2 { margin-top: 0; }
+.icon.big { width: 44px; height: 44px; flex: none; color: var(--brand-700); }
+.poster { display: none; }
+.invite h3 { margin: 1.25rem 0 .5rem; font-size: 1rem; }
+
+@media print {
+  body * { visibility: hidden; }
+  .topbar, #tabbar, .footer, #toast { display: none !important; }
+  .poster, .poster * { visibility: visible; }
+  .poster { display: block; position: absolute; inset: 0; text-align: center; padding: 1.5cm 1.5cm 0; color: #000; }
+  .poster h1 { font-size: 34pt; margin: .2cm 0; color: #1b5a40; }
+  .poster .lead { font-size: 16pt; margin: 0 auto .6cm; max-width: none; text-align: center; color: #333; }
+  .poster .qr svg { width: 9cm; }
+  .poster ol { text-align: left; display: inline-block; font-size: 14pt; line-height: 1.6; margin: .6cm auto; }
+  .poster .url { font-size: 10pt; color: #444; word-break: break-all; }
+}
+
+/* ---------- Rechtliches, Konto löschen, Fußzeile ---------- */
+.legal h2 { font-size: 1.05rem; margin: 1.5rem 0 .4rem; }
+.legal h2:first-child { margin-top: 0; }
+.legal ul { padding-left: 1.2rem; }
+.legal li { margin-bottom: .35rem; }
+mark.todo { background: var(--sun-100); color: var(--sun-800); border: 1px dashed var(--sun-500); border-radius: 6px; padding: 0 .3rem; }
+details.danger-zone { margin-top: 1.5rem; border-color: #f1c2bd; }
+details.danger-zone summary { cursor: pointer; color: var(--red-600); display: flex; align-items: center; gap: .45rem; min-height: var(--tap); }
+details.danger-zone summary .icon { width: 1.1em; height: 1.1em; }
+.footer { max-width: 1040px; margin: 0 auto; padding: 0 1rem 2rem; text-align: center; font-size: .88rem; color: var(--muted); }
+.footer a { color: var(--muted); }

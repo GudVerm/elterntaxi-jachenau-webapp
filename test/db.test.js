@@ -269,6 +269,66 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     r = await a2('admin_decide', { p_type: 'child', p_id: String(tom.id), p_decision: 'reject', p_comment: 'unklar' });
     assert.equal(r.status, 'rejected');
 
+    // Datenschutz: Einwilligung aus der Registrierung, sonst nachträglich
+    const evaId = await signUp('eva@test.de', { name: 'Eva Neu', phone: '+49 170 4444444', privacy: true, privacy_version: '2026-12-21' });
+    const eva = as(evaId);
+    assert.equal((await eva('me')).privacy.version, '2026-12-21');
+    assert.ok((await eva('me')).privacy.accepted_at);
+    assert.equal((await driver('me')).privacy.accepted_at, null);
+    await driver('accept_privacy', { p_version: '2026-12-21' });
+    assert.ok((await driver('me')).privacy.accepted_at);
+
+    // Mitfahrgesuche: Paula sucht für Lena, Max nimmt sie mit
+    const want = new Date(Date.now() + 5 * 3600e3).toISOString();
+    await rejects(parent('create_request', { p_from_stop: 'laich', p_to_stop: 'lenggries-schule', p_depart_at: want }), /mindestens ein Kind/);
+    await rejects(parent('create_request', { p_from_stop: 'laich', p_to_stop: 'lenggries-schule', p_depart_at: want, p_child_ids: [tom.id] }), /noch nicht von zwei Admins/);
+    await rejects(driver('create_request', { p_from_stop: 'laich', p_to_stop: 'lenggries-schule', p_depart_at: want, p_child_ids: [lena.id] }), /eigenen Kinder/);
+    await driver('update_notify_settings', { p_email: false, p_new_rides: true, p_watch_stops: ['laich'] });
+    const req = await parent('create_request', { p_from_stop: 'laich', p_to_stop: 'lenggries-schule', p_depart_at: want,
+      p_child_ids: [lena.id], p_note: 'bis 7:30 an der Schule' });
+    assert.equal((await driver('my_notifications'))[0].kind, 'new_request');
+    let rq = await driver('list_requests');
+    assert.equal(rq.others.length, 1);
+    assert.equal(rq.others[0].seats, 1);
+    assert.equal(rq.others[0].requester_name, 'Paula Mutter');
+    assert.equal((await parent('list_requests')).others.length, 0, 'Paula ist kein Elterntaxi und sieht keine fremden Gesuche');
+    assert.equal((await parent('list_requests')).mine[0].status, 'open');
+    await rejects(parent('offer_for_request', { p_request_id: req.id }), /Elterntaxis/);
+    await rejects(driver('offer_for_request', { p_request_id: req.id, p_seats: 9 }), /1 bis 8/);
+    // passende eigene Fahrt wird vorgeschlagen und genutzt
+    const fit = await driver('create_ride', { p_from_stop: 'laich', p_to_stop: 'lenggries-schule',
+      p_depart_at: new Date(Date.now() + 5.5 * 3600e3).toISOString(), p_seats: 3 });
+    rq = await driver('list_requests');
+    assert.deepEqual(rq.others[0].my_rides.map((x) => x.id), [fit.id]);
+    const off = await driver('offer_for_request', { p_request_id: req.id, p_ride_id: fit.id });
+    assert.equal(off.ride_id, fit.id);
+    await rejects(driver('offer_for_request', { p_request_id: req.id }), /nicht mehr offen/);
+    const myReq = (await parent('list_requests')).mine[0];
+    assert.equal(myReq.status, 'matched');
+    assert.equal(myReq.driver_name, 'Max Fahrer');
+    assert.ok((await parent('my_rides')).booked.some((b) => b.ride_id === fit.id && b.child_id === lena.id));
+    assert.match((await parent('my_notifications'))[0].title, /^Max Fahrer nimmt Lena mit$/);
+    assert.ok(!(await driver('my_notifications')).some((n) => n.kind === 'booking' && n.body.includes('Laich → Lenggries')), 'keine Nachricht über eigene Buchung');
+    // neue Fahrt für ein Gesuch, dann zurückziehen
+    const req2 = await parent('create_request', { p_from_stop: 'laich', p_to_stop: 'orth', p_depart_at: want, p_child_ids: [lena.id] });
+    const off2 = await driver('offer_for_request', { p_request_id: req2.id, p_seats: 1 });
+    assert.ok(!(await parent('list_rides')).some((x) => x.id === off2.ride_id), 'Auto ist mit Lena voll');
+    const req3 = await parent('create_request', { p_from_stop: 'orth', p_to_stop: 'laich', p_depart_at: want, p_child_ids: [lena.id] });
+    await rejects(driver('withdraw_request', { p_request_id: req3.id }), /nicht gefunden/);
+    await parent('withdraw_request', { p_request_id: req3.id });
+    assert.equal((await driver('list_requests')).others.length, 0);
+
+    // Konto löschen: Fahrten werden abgesagt, Gebuchte informiert, alles weg
+    await rejects(a1('delete_my_account'), /zwei weitere Admins/);
+    await driver('delete_my_account');
+    assert.deepEqual(await driver('me'), { user: null });
+    assert.ok((await parent('my_notifications')).some((n) => n.kind === 'cancelled' && n.body.includes('Konto gelöscht')));
+    assert.ok(!(await parent('my_rides')).booked.some((b) => b.ride_id === fit.id));
+    const { rows: [{ n: leftovers }] } = await pg.query(`SELECT (SELECT count(*) FROM public.rides WHERE driver_id = $1)
+      + (SELECT count(*) FROM auth.users WHERE id = $1) AS n`, [maxId]);
+    assert.equal(Number(leftovers), 0);
+    await eva('delete_my_account');
+
     // Admin legt Kind an -> braucht zweiten Admin
     r = await a1('admin_create_child', { p_parent_id: paulaId, p_name: 'Ida Mutter' });
     await rejects(a1('admin_decide', { p_type: 'child', p_id: String(r.id), p_decision: 'approve' }), /bereits entschieden/);
