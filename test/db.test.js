@@ -384,6 +384,81 @@ test('Datenbanklogik: Registrierung, Vier-Augen, Fahrten, Buchungen, Statistik',
     assert.ok(!/GEHEIM|Paula|Lena|Max/.test(JSON.stringify(exp)));
     await pg.query('DELETE FROM public.rides WHERE id = ANY($1)', [old]);
 
+    // Live-Status: nur der Fahrer, nur kurz vor der Abfahrt, Eltern bekommen Bescheid, doppelt tippen meldet nichts
+    const live = await driver('create_ride', { p_from_stop: 'petern', p_to_stop: 'lenggries-schule',
+      p_depart_at: new Date(Date.now() + 26 * 3600e3).toISOString(), p_seats: 3 });
+    const liveBack = await driver('create_ride', { p_from_stop: 'lenggries-schule', p_to_stop: 'petern',
+      p_depart_at: new Date(Date.now() + 27 * 3600e3).toISOString(), p_seats: 3 });
+    for (const x of [live, liveBack]) await parent('book_ride', { p_ride_id: x.id, p_child_ids: [lena.id] });
+    await rejects(driver('ride_live_status', { p_ride_id: live.id, p_step: 'departed' }), /kurz vor der Abfahrt/);
+    await rejects(parent('report_absent', { p_child_id: lena.id }), /heute in keiner/);
+    // beide Fahrten auf "gleich, noch heute" legen
+    await pg.query(`UPDATE public.rides SET depart_at = now() + interval '30 seconds' WHERE id = $1`, [live.id]);
+    await pg.query(`UPDATE public.rides SET depart_at = now() + interval '40 seconds' WHERE id = $1`, [liveBack.id]);
+    await rejects(parent('ride_live_status', { p_ride_id: live.id, p_step: 'departed' }), /nicht gefunden/);
+    await rejects(driver('ride_live_status', { p_ride_id: live.id, p_step: 'delay', p_delay: 500 }), /120/);
+    assert.equal((await driver('ride_live_status', { p_ride_id: live.id, p_step: 'delay', p_delay: 10 })).informed, 1);
+    assert.equal((await driver('ride_live_status', { p_ride_id: live.id, p_step: 'delay', p_delay: 10 })).informed, 0);
+    let ln = (await parent('my_notifications'))[0];
+    assert.deepEqual([ln.kind, ln.title], ['delay', 'Max kommt etwa 10 Minuten später']);
+    assert.ok((await a1('list_rides')).some((x) => x.id === live.id && x.delay_min === 10));
+    await driver('ride_live_status', { p_ride_id: live.id, p_step: 'departed' });
+    ln = (await parent('my_notifications'))[0];
+    assert.deepEqual([ln.kind, ln.title], ['departed', 'Max ist losgefahren']);
+    assert.match(ln.body, /10 Minuten später als geplant/);
+    // unterwegs: nicht mehr buchbar
+    assert.ok(!(await a1('list_rides')).some((x) => x.id === live.id));
+    await rejects(a1('book_ride', { p_ride_id: live.id, p_self: true }), /schon losgefahren/);
+    let liveB = (await parent('my_rides')).booked.find((b) => b.ride_id === live.id);
+    assert.ok(liveB.started_at && liveB.delay_min === 10 && liveB.absent_open === true);
+    await driver('ride_live_status', { p_ride_id: live.id, p_step: 'undo' });
+    assert.match((await parent('my_notifications'))[0].title, /doch noch nicht losgefahren/);
+    // schon eingestiegen: keine Nachricht mehr und nicht mehr austragbar
+    await driver('ride_checkin', { p_booking_id: liveB.booking_id, p_step: 'picked_up' });
+    assert.equal((await driver('ride_live_status', { p_ride_id: live.id, p_step: 'departed' })).informed, 0);
+    await driver('ride_live_status', { p_ride_id: live.id, p_step: 'undo' });
+    await driver('ride_checkin', { p_booking_id: liveB.booking_id, p_step: 'undo' });
+
+    // Für heute austragen: geplante Zeit vorbei, aber Fahrer verspätet -> geht noch. Eine Nachricht für beide Fahrten.
+    await pg.query(`UPDATE public.rides SET depart_at = now() - interval '1 second' WHERE id = $1`, [live.id]);
+    const absReq = (await pg.query(`INSERT INTO public.ride_requests (user_id, from_stop, to_stop, depart_at, child_ids)
+      VALUES ($1, 'orth', 'laich', now() + interval '30 seconds', $2) RETURNING id`, [paulaId, [lena.id]])).rows[0].id;
+    await rejects(a1('report_absent', { p_child_id: lena.id }), /eigenen Kinder/);
+    const before = (await driver('my_notifications')).filter((n) => n.kind === 'unbooked').length;
+    const abs = await parent('report_absent', { p_child_id: lena.id });
+    assert.deepEqual([abs.rides, abs.drivers], [2, ['Max']]);
+    const an = await driver('my_notifications');
+    assert.deepEqual([an[0].kind, an[0].title], ['absent', 'Lena Mutter fährt heute nicht mit']);
+    assert.equal(an.filter((n) => n.kind === 'absent').length, 1);
+    assert.equal(an.filter((n) => n.kind === 'unbooked').length, before, 'keine zweite Storno-Nachricht');
+    assert.ok(!/krank/i.test(JSON.stringify(an)), 'kein Hinweis auf Krankheit');
+    assert.ok(!(await parent('my_rides')).booked.some((b) => [live.id, liveBack.id].includes(b.ride_id)));
+    assert.equal((await pg.query('SELECT status FROM public.ride_requests WHERE id = $1', [absReq])).rows[0].status, 'withdrawn');
+    assert.ok((await parent('my_rides')).booked.length > 0, 'andere Buchungen bleiben');
+    // normales Storno meldet weiterhin
+    await parent('book_ride', { p_ride_id: liveBack.id, p_child_ids: [lena.id] });
+    await parent('cancel_booking', { p_booking_id: (await parent('my_rides')).booked.find((b) => b.ride_id === liveBack.id).booking_id });
+    assert.equal((await driver('my_notifications'))[0].kind, 'unbooked');
+    // Absage nach der geplanten Zeit, aber vor der verspäteten: Eltern erfahren es
+    await driver('ride_live_status', { p_ride_id: liveBack.id, p_step: 'delay', p_delay: 20 });
+    await parent('book_ride', { p_ride_id: liveBack.id, p_child_ids: [lena.id] });
+    await pg.query(`UPDATE public.rides SET depart_at = now() - interval '5 minutes' WHERE id = $1`, [liveBack.id]);
+    await driver('cancel_ride', { p_ride_id: liveBack.id, p_reason: 'Panne' });
+    assert.match((await parent('my_notifications'))[0].body, /Panne/);
+
+    // Feedback: Admins sehen es und haken es ab
+    await rejects(parent('send_feedback', { p_kind: 'problem', p_message: '  ' }), /kurz/);
+    await rejects(parent('send_feedback', { p_kind: 'x', p_message: 'Hallo' }), /auswählen/);
+    await rejects(guest('send_feedback', { p_kind: 'lob', p_message: 'Hallo' }), /permission denied/);
+    await parent('send_feedback', { p_kind: 'idee', p_message: 'Bitte größere Schrift', p_page: '#/meine' });
+    assert.deepEqual([(await a1('my_notifications'))[0].title, (await a2('my_notifications'))[0].kind], ['Feedback von Paula Mutter', 'feedback']);
+    await rejects(parent('admin_feedback'), /Nur für Admins/);
+    const fb = await a1('admin_feedback');
+    assert.deepEqual([fb.length, fb[0].message, fb[0].user_name, fb[0].done_at], [1, 'Bitte größere Schrift', 'Paula Mutter', null]);
+    await rejects(parent('admin_feedback_done', { p_id: fb[0].id }), /Nur für Admins/);
+    await a1('admin_feedback_done', { p_id: fb[0].id });
+    assert.equal((await a2('admin_feedback'))[0].done_by_name, 'Anna Admin');
+
     // Konto löschen: Fahrten werden abgesagt, Gebuchte informiert, alles weg
     await rejects(a1('delete_my_account'), /zwei weitere Admins/);
     await driver('delete_my_account');

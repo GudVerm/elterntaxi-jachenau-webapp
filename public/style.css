@@ -486,3 +486,29 @@ details.danger-zone summary .icon { width: 1.1em; height: 1.1em; }
 .weather.caution > .icon { color: var(--sun-800); }
 .weather.danger { background: var(--red-50); border-color: #f1c2bd; color: #5c130d; }
 .weather.danger > .icon { color: var(--red-600); }
+
+/* ---------- Live-Status, für heute austragen, Feedback ---------- */
+.live { background: var(--brand-50); border-radius: var(--radius-s); padding: .7rem .8rem; margin-bottom: .8rem; }
+.live p { margin: 0 0 .5rem; }
+.delay-row { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .6rem; }
+.delay-row > span { display: inline-flex; align-items: center; gap: .3rem; font-weight: 650; flex-basis: 100%; }
+.delay-row .icon { width: 1.1em; height: 1.1em; }
+.delay { min-height: var(--tap); padding: .35rem .8rem; border: 1.5px solid #cfd8d2; border-radius: 999px; background: #fff; color: var(--text);
+  font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; }
+.delay:hover { border-color: var(--brand-500); }
+.delay.active { background: var(--sun-100); border-color: var(--sun-500); color: var(--sun-800); }
+.notice.live-note { margin: .75rem 1rem 1rem; }
+.notice.live-note.ok { background: var(--brand-50); border-color: var(--brand-100); }
+.notice.live-note.ok .icon { color: var(--brand-700); }
+.card.absent { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; justify-content: space-between; }
+.card.absent p { margin: .1rem 0 0; }
+.card.absent .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.k-absent .notif-ic { background: var(--red-50); color: var(--red-600); }
+.k-delay .notif-ic, .k-departed .notif-ic { background: var(--sun-100); color: var(--sun-800); }
+#feedback .chips { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: .75rem; }
+.feedback-bar { display: flex; flex-wrap: wrap; gap: .4rem .9rem; align-items: center; justify-content: center; max-width: 1040px; margin: 0 auto 1.25rem;
+  padding: 0 1rem; font-size: .92rem; color: var(--muted); }
+.feedback-bar[hidden] { display: none; }
+.feedback-text { white-space: pre-line; overflow-wrap: anywhere; margin: .5rem 0; }
+.card.feedback.done { opacity: .7; }
+@media print { .feedback-bar { display: none; } }
