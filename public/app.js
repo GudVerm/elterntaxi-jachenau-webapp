@@ -108,6 +108,7 @@ async function refreshMe() {
   state.notify = me.notify || {};
   state.privacy = me.privacy || null;
   state.twoFactor = !!me.two_factor;
+  state.vehicle = me.vehicle || {};
   state.waitingChildren = me.waiting_children || [];
   state.codeNeeded = !!me.code_needed; // Passwort stimmt, Code aus der Authenticator-App fehlt noch
 }
@@ -396,13 +397,19 @@ async function viewRides() {
 
 function rideCard(r, kids) {
   const seats = `<div class="seats">${seatDots(r.free, r.seats)}<strong>${r.free} ${r.free === 1 ? 'Platz' : 'Plätze'} frei</strong><small>von ${r.seats}</small></div>`;
+  const blocked = kids.filter((c) => (r.blocked_children || []).includes(c.id));
+  const seatKids = kids.filter((c) => c.needs_seat && !blocked.includes(c));
   const foot = r.own
     ? '<p class="small muted"><span class="badge own">Deine Fahrt</span> Mitfahrer siehst du unter „Meine Fahrten“.</p>'
     : `<form class="book" data-id="${r.id}">
         <fieldset><legend class="small muted">Wer fährt mit?</legend>
-          <div class="chips">${kids.map((c) => `<label class="chip"><input type="checkbox" name="c_${c.id}"><span>${esc(c.name)}</span></label>`).join('')}
+          <div class="chips">${kids.filter((c) => !blocked.includes(c)).map((c) => `<label class="chip"><input type="checkbox" name="c_${c.id}"><span>${esc(c.name)}</span></label>`).join('')}
             <label class="chip"><input type="checkbox" name="self"><span>ich selbst</span></label></div></fieldset>
         ${kids.length ? '' : '<p class="small muted">Noch kein freigegebenes Kind – unter <a href="#/profil">Profil</a> anlegen.</p>'}
+        ${blocked.length ? `<p class="small muted">${icon('shield')}${esc(blocked.map((c) => c.name.split(' ')[0]).join(' und '))} ${blocked.length === 1 ? 'darf' : 'dürfen'} laut
+          <a href="#/profil">Profil</a> nur bei ausgewählten Fahrern mitfahren.</p>` : ''}
+        ${seatKids.length ? `<p class="small muted">${icon('baby')}${esc(seatKids.map((c) => c.name.split(' ')[0]).join(' und '))} ${seatKids.length === 1 ? 'braucht' : 'brauchen'}
+          einen Kindersitz. Der Fahrer wird gefragt, ob er einen hat.</p>` : ''}
         <p class="error" role="alert"></p>
         <div class="actions"><button class="btn" type="submit">Platz buchen</button>
           ${r.i_booked ? '<span class="badge active">Du hast hier schon gebucht</span>' : ''}</div>
@@ -435,6 +442,7 @@ function viewOffer() {
   const series = offerMode === 'series';
   $app.innerHTML = `
     ${pageHead('Fahrt anbieten', 'In einer Minute eingestellt – andere Eltern sehen sie sofort.')}
+    ${vehicleHint()}
     <form class="card" id="offer" style="max-width:640px">
       <div class="tabs" role="tablist" aria-label="Art der Fahrt">
         <button type="button" role="tab" data-mode="once" aria-selected="${!series}" class="${series ? '' : 'active'}">Einmalig</button>
@@ -465,6 +473,8 @@ function viewOffer() {
         <label>Abfahrt<input type="datetime-local" name="depart_at" value="${localInputValue(soon)}" required></label>
         ${seatStepper()}
       </div>`}
+      <label>Fahrzeit in Minuten <span class="hint">optional, sonst geschätzt</span><input type="number" name="travel_min" min="1" max="240" inputmode="numeric" placeholder="z. B. 25">
+        <span class="hint">Kommt 15 Minuten nach der geplanten Ankunft keine Meldung, bekommen die Eltern eine Warnung.</span></label>
       <label>Hinweis <span class="hint">optional</span><input name="note" maxlength="300" placeholder="z. B. Kindersitz vorhanden, Treffpunkt am Wartehäuschen"></label>
       <p class="error" role="alert"></p>
       <div class="form-actions"><button class="btn" type="submit">${series ? 'Regelmäßige Fahrt einstellen' : 'Fahrt einstellen'}</button></div>
@@ -481,7 +491,7 @@ function viewOffer() {
     if (series) {
       const weekdays = WEEKDAYS.map(([n]) => n).filter((n) => d[`wd_${n}`]);
       const res = await api('/series', { method: 'POST', body: { from_stop: d.from_stop, to_stop: d.to_stop, depart_time: d.depart_time,
-        weekdays, seats: Number(d.seats), note: d.note, skip_holidays: !!d.skip_holidays, starts_on: d.starts_on, ends_on: d.ends_on } });
+        weekdays, seats: Number(d.seats), note: d.note, skip_holidays: !!d.skip_holidays, starts_on: d.starts_on, ends_on: d.ends_on, travel_min: d.travel_min } });
       toast(`Regelmäßige Fahrt eingestellt – ${res.rides_created} ${res.rides_created === 1 ? 'Termin ist' : 'Termine sind'} schon buchbar.`);
     } else {
       await api('/rides', { method: 'POST', body: { ...d, seats: Number(d.seats), depart_at: new Date(d.depart_at).toISOString() } });
@@ -524,6 +534,39 @@ function checkinButtons(p) {
       ${icon('check')}Angekommen</button>
   </div>`;
 }
+
+// Geplante Ankunft: Abfahrt, gemeldete Verspätung und Fahrzeit
+const arrivalMeta = (r) => (r.travel_min && r.status === 'open'
+  ? `<span>${icon('clock')}Ankunft ca. ${esc(fmtClock(new Date(expectedAt(r).getTime() + r.travel_min * 60e3)))}</span>` : '');
+
+// Kindersitz: Der Fahrer bestätigt, die Eltern sehen die Antwort
+function seatQuestion(p) {
+  if (!p.needs_seat || p.picked_up_at || p.arrived_at) return '';
+  const name = esc(p.child_name.split(' ')[0]);
+  if (p.seat_ok) return `<div class="seat-check ok"><span>${icon('check')}Kindersitz für ${name} ist da</span>
+    <button type="button" class="link-btn small" data-seat="0" data-id="${p.id}">Doch nicht</button></div>`;
+  return `<div class="seat-check"><span>${icon('alert')}${p.seat_ok === false ? `Du hast gemeldet: kein Sitz für ${name}. Die Eltern wissen Bescheid.` : `${name} braucht einen Kindersitz. Hast du einen im Auto?`}</span>
+    <div class="actions"><button type="button" class="btn small" data-seat="1" data-id="${p.id}">${icon('check')}${p.seat_ok === false ? 'Sitz ist jetzt da' : 'Ja, ist da'}</button>
+    ${p.seat_ok === false ? '' : `<button type="button" class="btn ghost small" data-seat="0" data-id="${p.id}">Nein, keiner da</button>`}</div></div>`;
+}
+const codewordTag = (p) => (p.codeword ? `<div class="codeword">${icon('key')}Codewort: <strong>${esc(p.codeword)}</strong></div>` : '');
+
+// Für Eltern: Auto, Kindersitz, Codewort und fehlende Ankunftsmeldung
+const plate = (v) => `<span class="plate">${esc(v.plate)}</span>`;
+function pickupInfo(b) {
+  if (b.status !== 'open') return '';
+  const v = b.vehicle || {};
+  const name = esc((b.child_name || '').split(' ')[0]);
+  const seat = !b.needs_seat || b.arrived_at ? '' : b.seat_ok ? `<span class="seat-state ok">${icon('check')}Kindersitz ist da</span>`
+    : b.seat_ok === false ? `<span class="seat-state no">${icon('alert')}Kein Kindersitz im Auto. Bitte gib einen mit oder such eine andere Fahrt.</span>`
+      : `<span class="seat-state">${icon('clock')}Kindersitz noch nicht bestätigt</span>`;
+  return `${b.arrival_missing ? `<div class="notice cancel-note" role="alert">${icon('alert')}<div><strong>Noch keine Ankunftsmeldung für ${name}</strong>
+      <p>Vielleicht wurde nur das Abhaken vergessen. Ruf am besten kurz an: <a href="${telHref(b.driver_phone)}">${esc(b.driver_name)}, ${esc(b.driver_phone)}</a></p></div></div>` : ''}
+    <div class="pickup-info"><span>${icon('car')}${v.plate ? `${esc([v.model, v.color].filter(Boolean).join(', '))} ${plate(v)}` : 'Auto noch nicht angegeben, frag am besten kurz nach'}</span>
+      ${seat}${b.codeword ? `<span>${icon('key')}Codewort: <strong>${esc(b.codeword)}</strong></span>` : ''}</div>`;
+}
+const vehicleHint = () => (state.vehicle.plate ? '' : `<div class="notice" style="max-width:640px">${icon('car')}<div><strong>Welches Auto fährst du?</strong>
+  <p>Trag Marke, Farbe und Kennzeichen im <a href="#/profil">Profil</a> ein. Nur gebuchte Eltern sehen das, damit die Kinder ins richtige Auto steigen.</p></div></div>`);
 
 // Live-Status: Fahrer meldet Verspätung und Losfahren, Eltern sehen beides
 const expectedAt = (r) => new Date(new Date(r.depart_at).getTime() + (r.delay_min || 0) * 60e3);
@@ -605,18 +648,19 @@ async function viewMine() {
     ${reqs.mine.length ? `<h2 class="section-label">${icon('search')}Meine Gesuche</h2>${reqs.mine.map(myRequestCard).join('')}` : ''}
     ${series.length ? `<h2 class="section-label">${icon('repeat')}Regelmäßige Fahrten</h2>${series.map(seriesCard).join('')}` : ''}
     <h2 class="section-label">${icon('steering')}Ich fahre</h2>
+    ${my.driving.some((r) => r.status === 'open' && r.passengers.length) ? vehicleHint() : ''}
     ${my.driving.length ? my.driving.map((r) => `<article class="card ride">
       ${rideBody({ ...r, driver_name: '' }, `<div class="seats">${seatDots(r.seats - r.booked, r.seats)}<strong>${r.seats - r.booked} frei</strong><small>${r.booked} von ${r.seats} belegt</small></div>`,
-        dayMeta(r.depart_at) + seriesMeta(r) + delayMeta(r) + (r.return_of ? `<span class="badge">${icon('back')}Rückfahrt</span>` : '') + (r.status === 'cancelled' ? badge('cancelled') : ''))}
+        dayMeta(r.depart_at) + arrivalMeta(r) + seriesMeta(r) + delayMeta(r) + (r.return_of ? `<span class="badge">${icon('back')}Rückfahrt</span>` : '') + (r.status === 'cancelled' ? badge('cancelled') : ''))}
       <div class="ride-foot">
         ${r.thanks.length ? `<ul class="thanks">${r.thanks.map((t) => `<li>${icon('heart')}<span><strong>${esc(t.name)}</strong> sagt Danke${t.message ? `: „${esc(t.message)}“` : '!'}</span></li>`).join('')}</ul>` : ''}
         ${liveControls(r)}
         ${r.passengers.length ? `<ul class="people pax">${r.passengers.map((p) => `<li>${avatar(p.child_name || p.parent_name)}
-          <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) : ''}
+          <div class="who"><strong>${esc(p.child_name || p.parent_name)}</strong><span>${p.child_name ? `Elternteil: ${esc(p.parent_name)}` : 'fährt selbst mit'} · <span class="nowrap">${esc(p.parent_phone)}</span></span>${p.child_id ? childInfo(p) + codewordTag(p) : ''}
             ${checkinState(p)}</div>
           <div class="acts"><a class="icon-btn" href="${telHref(p.parent_phone)}" aria-label="${esc(p.parent_name)} anrufen">${icon('phone')}</a>
           ${r.status === 'open' ? `<button class="icon-btn danger" data-unbook="${p.id}" aria-label="${esc(p.child_name || p.parent_name)} entfernen" title="Entfernen">${icon('x')}</button>` : ''}</div>
-          ${r.checkin_open ? checkinButtons(p) : ''}</li>`).join('')}</ul>`
+          ${r.status === 'open' ? seatQuestion(p) : ''}${r.checkin_open ? checkinButtons(p) : ''}</li>`).join('')}</ul>`
           : '<p class="small muted">Noch niemand eingebucht.</p>'}
         ${r.status === 'open' ? returnRideBox(r) : ''}
         ${r.status === 'open' ? `<div class="form-actions"><button class="btn danger small" data-cancel="${r.id}" data-booked="${r.booked}">${icon('ban')}Fahrt absagen</button></div>` : ''}
@@ -624,7 +668,7 @@ async function viewMine() {
       : emptyState('steering', 'Keine anstehenden Fahrten', '', state.user.is_driver ? `<a class="btn secondary" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : '')}
     <h2 class="section-label">${icon('calendar')}Ich bin eingebucht</h2>
     ${my.booked.length ? my.booked.map((b) => `<article class="card ride">
-      ${rideBody(b, '', dayMeta(b.depart_at) + seriesMeta(b) + (b.status === 'cancelled' ? badge('cancelled') : ''))}
+      ${rideBody(b, '', dayMeta(b.depart_at) + arrivalMeta(b) + seriesMeta(b) + (b.status === 'cancelled' ? badge('cancelled') : ''))}
       ${b.status === 'cancelled' ? `<div class="notice cancel-note">${icon('ban')}<div><strong>Diese Fahrt wurde abgesagt.</strong>
         <p>${b.cancel_reason ? `Grund: „${esc(b.cancel_reason)}“` : 'Bitte kläre mit dem Fahrer, wie dein Kind jetzt hinkommt.'}</p></div></div>` : ''}
       ${liveNotice(b)}
@@ -633,6 +677,7 @@ async function viewMine() {
           ${b.booked_by_name ? `<span>Gebucht von ${esc(b.booked_by_name)}</span>` : ''}${checkinState(b)}</div>
         <div class="acts"><a class="icon-btn" href="${telHref(b.driver_phone)}" aria-label="${esc(b.driver_name)} anrufen">${icon('phone')}</a>
         ${b.status === 'open' && !b.picked_up_at && expectedAt(b) > new Date() ? `<button class="icon-btn danger" data-unbook="${b.booking_id}" aria-label="Buchung stornieren" title="Buchung stornieren">${icon('x')}</button>` : ''}</div></li></ul>
+        ${pickupInfo(b)}
         ${bookedExtras(b, thankedRides, my.booked)}</div>
     </article>`).join('') : emptyState('calendar', 'Keine Buchungen', 'Freie Plätze findest du unter „Fahrten“.', `<a class="btn secondary" href="#/">${icon('car')}Fahrten ansehen</a>`)}`;
   $app.querySelectorAll('[data-unbook]').forEach((b) => b.addEventListener('click', async () => {
@@ -674,6 +719,15 @@ async function viewMine() {
     try {
       const res = await api(`/children/${b.dataset.absent}/absent`, { method: 'POST' });
       toast(`${b.dataset.name} ist für heute ausgetragen.${res.drivers.length ? ` ${res.drivers.join(' und ')} ${res.drivers.length === 1 ? 'bekommt' : 'bekommen'} Bescheid.` : ''}`);
+      viewMine();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  }));
+  $app.querySelectorAll('[data-seat]').forEach((b) => b.addEventListener('click', async () => {
+    const ok = b.dataset.seat === '1';
+    b.disabled = true;
+    try {
+      await api(`/bookings/${b.dataset.id}/seat`, { method: 'POST', body: { ok } });
+      toast(ok ? 'Danke, die Eltern sehen das bei ihrer Buchung.' : 'Die Eltern bekommen Bescheid.');
       viewMine();
     } catch (e) { toast(e.message); b.disabled = false; }
   }));
@@ -878,16 +932,18 @@ function viewProfile() {
       <div class="contact">${esc(u.email)} · ${esc(u.phone)}</div></div>
     </div>
     ${u.status === 'active' ? inviteTeaser() : ''}
+    ${u.is_driver ? vehicleCard() : ''}
     <h2 class="section-label">${icon('baby')}Meine Kinder</h2>
     ${state.children.length ? `<div class="card"><ul class="people">
       ${state.children.map((c) => `<li class="kid">${avatar(c.name)}<div class="who"><strong>${esc(c.name)}</strong>
         <span>${[c.school_class, c.home_stop ? `Einstieg: ${stopName(c.home_stop)}` : ''].filter(Boolean).map(esc).join(' · ') || 'keine weiteren Angaben'}</span>
-        ${childInfo(c)}${otherParents(c)}</div>${badge(c.status)}
+        ${childInfo(c)}${pickupSummary(c)}${otherParents(c)}</div>${badge(c.status)}
         ${c.own && c.status !== 'rejected' && c.status !== 'disabled' && state.user.status === 'active' ? `<details class="kid-edit"><summary>${icon('userPlus')}Zweites Elternteil einladen</summary>
           <p class="muted small">Schick den Link dem anderen Elternteil. Nach dem Annehmen prüfen zwei Admins die Verknüpfung. Danach könnt ihr
             ${esc(c.name.split(' ')[0])} beide buchen und austragen, bekommt beide die Nachrichten und seht beide Hinweise und Notfallkontakt.</p>
           <div class="form-actions"><button class="btn small" type="button" data-invitechild="${c.id}" data-name="${esc(c.name.split(' ')[0])}">Link erstellen</button></div>
           <div data-invitebox></div></details>` : ''}
+        ${['pending', 'active'].includes(c.status) && u.status === 'active' ? pickupForm(c) : ''}
         ${['pending', 'active'].includes(c.status) ? `<details class="kid-edit"><summary>${icon('edit')}Hinweise & Notfallkontakt</summary>
           <form data-kid="${c.id}">
             <p class="muted small">Sieht nur der Fahrer, bei dem ${esc(c.name.split(' ')[0])} eingebucht ist.</p>
@@ -932,6 +988,7 @@ function viewProfile() {
   bindNotifyCard();
   bindTwoFactorCard(viewProfile);
   bindChildParents();
+  bindPickup();
   document.getElementById('logout2').addEventListener('click', () => document.getElementById('logout').click());
   $app.querySelectorAll('form[data-kid]').forEach((f) => bindForm(f, async (d) => {
     await api(`/children/${f.dataset.kid}/info`, { method: 'POST', body: { ...d, needs_seat: !!d.needs_seat } });
@@ -949,6 +1006,83 @@ function viewProfile() {
     await api('/me/password', { method: 'POST', body: d });
     f.reset();
     toast('Passwort geändert.');
+  });
+}
+
+// Fahrzeug des Elterntaxis (sehen nur Eltern mit einer Buchung)
+function vehicleCard() {
+  const v = state.vehicle;
+  return `<h2 class="section-label">${icon('car')}Mein Auto</h2>
+    <form class="card" id="vehicle">
+      <p class="muted small">Damit die Kinder ins richtige Auto steigen. Das sehen nur Eltern, die bei dir gebucht haben.</p>
+      <div class="grid three">
+        <label>Automarke und Modell<input name="model" maxlength="60" value="${esc(v.model || '')}" placeholder="z. B. VW Touran"></label>
+        <label>Farbe<input name="color" maxlength="30" value="${esc(v.color || '')}" placeholder="z. B. blau"></label>
+        <label>Kennzeichen<input name="plate" maxlength="14" autocapitalize="characters" value="${esc(v.plate || '')}" placeholder="z. B. TÖL-AB 123"></label>
+      </div>
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn small" type="submit">Speichern</button></div>
+    </form>`;
+}
+
+// Abholung: erlaubte Fahrer und Codewort eines Kindes
+function pickupSummary(c) {
+  const parts = [];
+  if (c.driver_rule === 'list') parts.push(`<span class="child-note">${icon('shield')}Nur ausgewählte Fahrer (${c.driver_ids.length})</span>`);
+  if (c.codeword) parts.push(`<span class="child-note">${icon('key')}Codewort: ${esc(c.codeword)}</span>`);
+  return parts.length ? `<div class="child-info">${parts.join('')}</div>` : '';
+}
+function pickupForm(c) {
+  const name = esc(c.name.split(' ')[0]);
+  const list = c.driver_rule === 'list';
+  return `<details class="kid-edit" data-pickup><summary>${icon('shield')}Erlaubte Fahrer & Codewort</summary>
+    <form data-pickupkid="${c.id}">
+      <fieldset><legend>Bei wem darf ${name} mitfahren?</legend>
+        <label class="check"><input type="radio" name="driver_rule" value="all"${list ? '' : ' checked'}> <span>Bei allen freigegebenen Elterntaxis</span></label>
+        <label class="check"><input type="radio" name="driver_rule" value="list"${list ? ' checked' : ''}> <span>Nur bei Fahrern, die ich auswähle</span></label>
+        <div class="driver-pick" data-drivers${list ? '' : ' hidden'}><p class="small muted">Lädt …</p></div></fieldset>
+      <label>Codewort <span class="hint">optional</span><input name="codeword" maxlength="40" autocomplete="off" value="${esc(c.codeword || '')}" placeholder="z. B. Murmeltier">
+        <span class="hint">Sehen nur die Eltern und der Fahrer, bei dem ${name} eingebucht ist. Mach mit ${name} aus: Nur einsteigen, wenn der Fahrer das Wort kennt.</span></label>
+      <p class="error" role="alert"></p>
+      <div class="form-actions"><button class="btn small" type="submit">Speichern</button></div>
+    </form></details>`;
+}
+function bindPickup() {
+  const car = document.getElementById('vehicle');
+  if (car) bindForm(car, async (d) => { await api('/vehicle', { method: 'POST', body: d }); await refreshMe(); toast('Gespeichert.'); viewProfile(); });
+  let drivers; // erst beim Öffnen laden, für alle Kinder nur einmal
+  $app.querySelectorAll('[data-pickup]').forEach((box) => {
+    const f = box.querySelector('form');
+    const kid = state.children.find((c) => String(c.id) === f.dataset.pickupkid);
+    const pick = box.querySelector('[data-drivers]');
+    let loaded = false;
+    box.addEventListener('toggle', async () => {
+      if (!box.open || loaded) return;
+      try {
+        drivers = drivers || api('/drivers');
+        const all = await drivers;
+        pick.innerHTML = all.length ? all.map((x) => `<label class="check"><input type="checkbox" name="d_${esc(x.id)}"${kid.driver_ids.includes(x.id) ? ' checked' : ''}> <span>${esc(x.name)}</span></label>`).join('')
+          : '<p class="small muted">Es gibt noch keine anderen freigegebenen Elterntaxis.</p>';
+        loaded = true;
+      } catch (e) { drivers = null; pick.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+    });
+    f.addEventListener('change', () => { pick.hidden = f.elements.driver_rule.value !== 'list'; });
+    bindForm(f, async (d) => {
+      // Ohne geladene Liste würde das Speichern die bisherige Auswahl löschen
+      if (d.driver_rule === 'list' && !loaded) throw new Error('Die Fahrerliste ist noch nicht geladen. Bitte kurz warten.');
+      const driver_ids = Object.keys(d).filter((k) => k.startsWith('d_')).map((k) => k.slice(2));
+      const res = await api(`/children/${kid.id}/pickup`, { method: 'POST', body: { codeword: d.codeword, driver_rule: d.driver_rule, driver_ids } });
+      await refreshMe();
+      viewProfile();
+      toast('Gespeichert.');
+      if (res.conflicts.length) {
+        const first = kid.name.split(' ')[0];
+        const li = $app.querySelector(`[data-pickupkid="${kid.id}"]`).closest('li');
+        li.insertAdjacentHTML('beforeend', `<div class="notice pickup-conflict" role="alert">${icon('alert')}<div><strong>${esc(first)} ist noch bei nicht mehr erlaubten Fahrern eingebucht:</strong>
+          <p>${res.conflicts.map((x) => `${esc(shortDay(x.depart_at))}, ${esc(fmtClock(x.depart_at))} bei ${esc(x.driver_name)}`).join('<br>')}</p>
+          <p>Die Buchungen bleiben bestehen. Stornieren kannst du sie unter <a href="#/meine">Meine Fahrten</a>.</p></div></div>`);
+      }
+    });
   });
 }
 
@@ -1247,7 +1381,8 @@ async function viewNotifications() {
   };
   const KIND_ICON = { booking: 'userPlus', unbooked: 'x', removed: 'x', cancelled: 'ban', new_ride: 'car', new_series: 'repeat',
     picked_up: 'car', arrived: 'check', approved: 'shield', new_request: 'search', request_matched: 'check',
-    departed: 'car', delay: 'clock', absent: 'x', feedback: 'message', security: 'key', co_parent: 'baby' };
+    departed: 'car', delay: 'clock', absent: 'x', feedback: 'message', security: 'key', co_parent: 'baby',
+    no_arrival: 'alert', seat: 'baby', pickup: 'shield' };
   $app.innerHTML = `${pageHead('Benachrichtigungen', '', `<a class="btn ghost" href="#/profil">${icon('bell')}Einstellungen</a>`)}
     ${list.length ? `<div class="card"><ul class="people notif-list">${list.map((n) => `<li class="${n.read ? '' : 'unread'} k-${esc(n.kind)}">
       <span class="avatar notif-ic" aria-hidden="true">${icon(KIND_ICON[n.kind] || 'bell')}</span>
@@ -1573,13 +1708,13 @@ function viewPrivacy() {
       <h2>2. Welche Daten wir speichern</h2>
       <ul>
         <li><strong>Dein Konto:</strong> Vor- und Nachname, E-Mail-Adresse, Telefonnummer, Passwort (nur verschlüsselt als Prüfwert),
-          ob du als Elterntaxi fährst, Rolle (Elternteil/Admin), Zeitpunkt deiner Einwilligung. Richtest du die Zwei-Faktor-Anmeldung ein,
+          ob du als Elterntaxi fährst, als Fahrer freiwillig Automarke, Farbe und Kennzeichen, Rolle (Elternteil/Admin), Zeitpunkt deiner Einwilligung. Richtest du die Zwei-Faktor-Anmeldung ein,
           auch den Schlüssel dafür.</li>
         <li><strong>Deine Kinder:</strong> Name, Klasse/Schule und Einstiegshaltestelle (freiwillig), außerdem freiwillig: ob ein Kindersitz nötig ist,
-          Hinweise für den Fahrer und ein Notfallkontakt (Name und Telefonnummer). Lädst du ein weiteres Elternteil ein,
+          Hinweise für den Fahrer, ein Notfallkontakt (Name und Telefonnummer), ein Codewort und bei welchen Fahrern dein Kind mitfahren darf. Lädst du ein weiteres Elternteil ein,
           auch die Verknüpfung mit dessen Konto.</li>
         <li><strong>Fahrten:</strong> angebotene Fahrten und Rückfahrten, Buchungen, Mitfahrgesuche, Dankeschöns an Fahrer (sieht nur der Fahrer), Absagen mit Grund, die Abholbestätigung
-          (Uhrzeit „eingestiegen“ und „angekommen“) sowie gemeldete Abfahrt und Verspätung. Trägst du ein Kind für heute aus, speichern wir keinen Grund.</li>
+          (Uhrzeit „eingestiegen“ und „angekommen“) sowie gemeldete Abfahrt und Verspätung, die geplante Fahrzeit und ob der Fahrer einen nötigen Kindersitz bestätigt hat. Trägst du ein Kind für heute aus, speichern wir keinen Grund.</li>
         <li><strong>Feedback:</strong> Rückmeldungen zur App, die du uns freiwillig schickst (sehen nur die Admins, mit deinem Namen).</li>
         <li><strong>Freigaben:</strong> welcher Admin wann ein Konto oder Kind freigegeben oder abgelehnt hat (Vier-Augen-Prinzip).</li>
         <li><strong>Benachrichtigungen:</strong> die Nachrichten in der App, deine Einstellungen dazu und – wenn du Push einschaltest – die
@@ -1603,14 +1738,15 @@ function viewPrivacy() {
 
       <h2>4. Wer sieht was</h2>
       <ul>
-        <li><strong>Admins</strong> (mindestens zwei Eltern) sehen alle Angaben zu Konten und Kindern, um sie zu prüfen und freizugeben.</li>
+        <li><strong>Admins</strong> (mindestens zwei Eltern) sehen die Angaben zu Konten und Kindern, um sie zu prüfen und freizugeben. In der App
+          nicht angezeigt werden ihnen Codewort, erlaubte Fahrer und Kennzeichen.</li>
         <li><strong>Freigegebene Eltern</strong> sehen bei Fahrten den Namen des Fahrers und bei Mitfahrgesuchen den Namen der suchenden Person.
           Auf der Startseite stehen die Vornamen der Eltern, die am häufigsten fahren.</li>
-        <li><strong>Der Fahrer</strong> sieht bei seinen Fahrten Namen und Telefonnummer der Eltern sowie die Namen, Hinweise und den
+        <li><strong>Der Fahrer</strong> sieht bei seinen Fahrten Namen und Telefonnummer der Eltern sowie die Namen, Hinweise, das Codewort und den
           Notfallkontakt der eingebuchten Kinder.</li>
         <li><strong>Ein weiteres Elternteil</strong>, das du eingeladen hast und das zwei Admins freigegeben haben, sieht dieselben Angaben und
           Fahrten des Kindes wie du, kann es buchen und austragen und seine Hinweise ändern.</li>
-        <li><strong>Wer mitfährt</strong>, sieht Name und Telefonnummer des Fahrers.</li>
+        <li><strong>Wer mitfährt</strong>, sieht Name, Telefonnummer und Auto (Marke, Farbe, Kennzeichen) des Fahrers.</li>
         <li><strong>Elternbeirat oder Gemeinde</strong> können von den Admins eine Fahrtenliste bekommen. Sie enthält nur Datum, Uhrzeit,
           Strecke, Plätze und die Anzahl der Mitfahrer, keine Namen, Kontaktdaten oder Hinweise.</li>
       </ul>
@@ -1759,7 +1895,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function requestCard(q) {
   const who = q.children ? plural(q.children, 'Kind', 'Kinder') + (q.self ? ' + Elternteil' : '') : 'Elternteil';
   const seats = `<div class="seats want"><strong>${plural(q.seats, 'Platz', 'Plätze')}</strong><small>gesucht</small></div>`;
-  const body = rideBody({ ...q, driver_name: '' }, seats, `<span>${icon('user')}${esc(q.requester_name)} · ${esc(who)}</span>`);
+  const body = rideBody({ ...q, driver_name: '' }, seats, `<span>${icon('user')}${esc(q.requester_name)} · ${esc(who)}</span>${q.child_seats ? `<span class="badge pending">${icon('baby')}${plural(q.child_seats, 'Kindersitz', 'Kindersitze')} nötig</span>` : ''}`);
   const fits = q.my_rides.map((r) => `<button type="button" class="btn small" data-offer="${q.id}" data-ride="${r.id}">
       ${icon('check')}In meiner Fahrt um ${esc(fmtClock(r.depart_at))} mitnehmen</button>`).join('');
   return `<article class="card ride request">${body}

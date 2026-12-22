@@ -28,6 +28,15 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
 - **Feedback**: Der Knopf „Feedback geben“ steht unter jeder Seite. Admins bekommen eine Nachricht und haken Rückmeldungen unter Admin → Feedback ab.
 - **Hinweise & Notfallkontakt pro Kind** (z. B. Kindersitz nötig, Allergie): pflegen die Eltern im Profil, sehen kann sie
   nur der Fahrer, bei dem das Kind eingebucht ist.
+- **Erlaubte Fahrer pro Kind**: Eltern legen im Profil fest, ob ein Kind bei allen Elterntaxis oder nur bei ausgewählten mitfahren darf.
+  Die Datenbank prüft das bei jeder Buchung, auch über Mitfahrgesuche. Schon gebuchte Fahrten bleiben und werden den Eltern angezeigt.
+- **Ankunftswarnung**: Fehlt 15 Minuten nach der geplanten Ankunft (Abfahrt + Verspätung + Fahrzeit) das „Angekommen“, bekommen die Eltern
+  eine Warnung und der Fahrer eine Erinnerung. Die Fahrzeit wird aus der Strecke geschätzt oder beim Anbieten angegeben. Geprüft wird jede
+  Minute per `pg_cron` (Job `elterntaxi-ankunft`).
+- **Kindersitz-Abgleich**: Braucht ein Kind einen Sitz, wird der Fahrer bei der Buchung gefragt. Ohne Bestätigung lässt sich „Eingestiegen“
+  nicht abhaken; „Nein, keiner da“ meldet es den Eltern.
+- **Fahrzeug**: Marke, Farbe und Kennzeichen des Fahrers sehen nur Eltern mit einer Buchung bei ihm.
+- **Codewort pro Kind**: sehen nur die Eltern und, solange die Fahrt läuft, der gebuchte Fahrer. Es steht nie in einer Nachricht und nicht im Admin-Bereich.
 - **Benachrichtigungen**: in der App (Glocke), als Push aufs Handy und auf Wunsch per E-Mail – bei Buchung, Storno,
   Absage, neuen Fahrten an den eigenen Haltestellen, Abholbestätigung und Freigabe.
 - **Als App installierbar (PWA)**: eigenes Symbol auf dem Startbildschirm. Android/Chrome zeigt einen Knopf „App installieren“,
