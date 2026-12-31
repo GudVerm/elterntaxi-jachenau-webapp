@@ -2,7 +2,7 @@
 // und zeigt Push-Benachrichtigungen an.
 // Strategie "erst Netz, dann Kopie": Nach einem Update sieht man sofort die neue Version.
 const CACHE = 'elterntaxi-v2';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'api.js', 'config.js', 'rechtliches.js', 'favicon.svg', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'wetterbild.js', 'api.js', 'config.js', 'rechtliches.js', 'favicon.svg', 'manifest.webmanifest',
   'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'vendor/supabase.js', 'vendor/qrcode.js', 'vendor/figtree/wght.css'];
 
 self.addEventListener('install', (e) => {
