@@ -48,6 +48,8 @@ und x Plätze frei hat. Andere Eltern buchen ihre Kinder (oder sich selbst) ein.
 - **Rückfahrt mit einem Klick**: Unter „Meine Fahrten“ legt der Fahrer zu einer Fahrt die Rückfahrt an (Strecke andersrum, Uhrzeit
   vorgeschlagen). Die Eltern der Hinfahrt bekommen Bescheid und buchen ihr Kind mit einem Tipp auch für den Rückweg. Wer keine
   Rückfahrt hat, kommt mit „Rückfahrt suchen“ direkt zu einem ausgefüllten Mitfahrgesuch.
+- **Wetterbild für Kinder**: Ganz oben auf „Fahrten“ zeigt ein gezeichnetes Bild das Wetter von jetzt in der Jachenau: Sonne, Wolken,
+  Regen oder Schnee mit Gesicht, passendem Tier oder Schneemann und kurzem Spruch, nachts mit schlafendem Mond (`public/wetterbild.js`).
 - **Wetter- und Glättehinweis**: Auf „Fahrten“ (und bei Fahrten am selben Tag unter „Meine Fahrten“) steht die Vorhersage für die
   Jachenau zwischen 6 und 9 Uhr – vor 10 Uhr für heute, danach für den nächsten Morgen. Gewarnt wird bei Schnee, gefrierendem
   Regen, Nässe mit Frost (Glättegefahr) und Temperaturen um den Gefrierpunkt. Daten von Open-Meteo, ohne Schlüssel und ohne Kontodaten.

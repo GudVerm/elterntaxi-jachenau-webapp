@@ -641,3 +641,51 @@ details.danger-zone summary .icon { width: 1.1em; height: 1.1em; }
 .people .who .codeword strong { display: inline; flex: 0 1 auto; width: auto; }
 .book p.muted:has(.icon) { margin-bottom: .75rem; }
 form label > .hint:last-child:not(:nth-child(1)) { margin-left: 0; }
+
+/* ---------- Wetterbild für Kinder ---------- */
+.scene-slot { margin: -1rem -1rem 1.1rem; height: 176px; overflow: hidden; background: #cfe3ec; }
+@media (min-width: 760px) { .scene-slot { margin: 0 0 1.5rem; height: 200px; border-radius: 24px; } }
+.scene { --far: #8fc3a4; --near: #57a877; --road: #e9dcc0; --ink: #12301f;
+  position: relative; height: 100%; overflow: hidden; color: var(--ink); background: linear-gradient(#a5dbf5, #e4f6fd); }
+.scene.cloud { --far: #93b7a4; --near: #64a37d; background: linear-gradient(#c3d3dd, #e9f0f3); }
+.scene.rain { --far: #7fa294; --near: #4f8f6c; --road: #cfc6b2; background: linear-gradient(#a9bfcc, #d3dfe5); }
+.scene.snow { --far: #dfeaf2; --near: #fff; --road: #c9d6e0; background: linear-gradient(#9cc4e2, #cfe4f3); }
+.scene.night { --far: #2f5560; --near: #24564a; --road: #57606b; --ink: #fff; background: linear-gradient(#14233f, #35507a); }
+.scene.snow.night { --far: #7f97b3; --near: #c6d5e6; --road: #7d8ca0; }
+.scene svg { position: absolute; }
+.scene .land { left: 0; bottom: 0; width: 100%; height: 90px; }
+.scene .far { fill: var(--far); } .scene .near { fill: var(--near); } .scene .road { fill: var(--road); }
+.scene-text { position: absolute; left: 1rem; top: .85rem; width: calc(100% - 9.75rem); display: flex; flex-direction: column; font-size: .9rem; line-height: 1.35; }
+.scene-text strong { font-size: 1.25rem; font-weight: 800; line-height: 1.15; margin-bottom: .25rem; text-wrap: balance; }
+.friend-box { position: absolute; right: .9rem; top: .5rem; width: 116px; height: 90px; animation: scene-float 5s ease-in-out infinite; }
+.friend-box .friend { inset: 0; width: 100%; height: 100%; }
+.friend-box .peek { width: 52px; right: 2px; top: -2px; }
+.scene .rays { transform-origin: 60px 60px; animation: scene-spin 40s linear infinite; }
+.scene .blink { transform-box: fill-box; transform-origin: center; animation: scene-blink 5s infinite; }
+.scene .buddy { right: 1.25rem; bottom: 15px; width: 78px; height: 52px; }
+.scene .taxi { left: 1rem; bottom: 3px; width: 88px; height: 47px; animation: scene-drive 2.6s cubic-bezier(.2, .7, .3, 1) both; }
+.scene .stars i, .scene .drops i, .scene .flakes i { position: absolute; left: var(--x); }
+.scene .stars i { left: calc(45% + var(--x) * .55); top: calc(var(--y) * .5%); width: 4px; height: 4px; border-radius: 50%; background: #ffe9a8; animation: scene-twinkle 3s var(--d) ease-in-out infinite alternate; }
+.scene .drops i, .scene .flakes i { top: -10px; animation: scene-fall 1.3s calc(var(--d) * -1) linear infinite; }
+.scene .drops i { width: 4px; height: 11px; border-radius: 4px; background: #3f86b8; opacity: .6; }
+.scene.night .drops i { background: #9fd0f0; }
+.scene .flakes i { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation-duration: 7s; animation-delay: calc(var(--d) * -2.4); }
+.scene .flakes i:nth-child(3n) { width: 5px; height: 5px; animation-duration: 9s; }
+@media (min-width: 760px) {
+  .scene-text { left: 1.75rem; top: 1.35rem; font-size: 1rem; }
+  .scene-text strong { font-size: 1.6rem; }
+  .friend-box { right: 3rem; width: 138px; height: 108px; }
+  .scene .buddy { right: 13rem; }
+  .scene .taxi { left: 38%; }
+}
+@keyframes scene-float { 50% { transform: translateY(5px); } }
+@keyframes scene-spin { to { transform: rotate(360deg); } }
+@keyframes scene-blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(.1); } }
+@keyframes scene-drive { from { transform: translateX(-60vw); } }
+@keyframes scene-twinkle { to { opacity: .25; } }
+@keyframes scene-fall { to { transform: translate(-12px, 215px); } }
+@media (prefers-reduced-motion: reduce) {
+  .scene *, .friend-box { animation: none !important; }
+  .scene .drops i, .scene .flakes i { top: calc(var(--y) * 1%); }
+}
+@media print { .scene-slot { display: none; } }

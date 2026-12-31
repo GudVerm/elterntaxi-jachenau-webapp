@@ -366,6 +366,7 @@ async function viewRides() {
   const kids = state.children.filter((c) => c.status === 'active');
   const searchBtn = `<a class="btn secondary" href="#/suchen">${icon('search')}Platz suchen</a>`;
   $app.innerHTML = `
+    <div data-scene class="scene-slot"></div>
     ${pageHead('Freie Plätze', 'Nur Autos mit freien Plätzen – ist eins voll, verschwindet es aus der Liste.',
       `<div class="row">${searchBtn}${state.user.is_driver ? `<a class="btn" href="#/anbieten">${icon('plus')}Fahrt anbieten</a>` : ''}</div>`)}
     ${inviteTeaser()}
@@ -377,6 +378,7 @@ async function viewRides() {
     ${reqs.others.length ? `<h2 class="section-label requests-head">${icon('search')}Gesucht – kannst du mitnehmen?
       <span class="count">${reqs.others.length}</span></h2>${groupByDay(reqs.others, requestCard)}` : ''}`;
   bindRequestCards(viewRides);
+  showScene();
   showWeather();
   $app.querySelectorAll('form.book').forEach((f) => {
     const btn = f.querySelector('button[type=submit]');
@@ -811,13 +813,19 @@ function bookedExtras(b, thankedRides, all) {
 
 // ---------- Wetter & Glätte (Open-Meteo, ohne Anmeldung, nur die Koordinaten der Jachenau werden gesendet) ----------
 const WEATHER_URL = 'https://api.open-meteo.com/v1/forecast?latitude=47.606&longitude=11.434'
-  + '&hourly=temperature_2m,precipitation,snowfall,weather_code&past_days=1&forecast_days=2&timezone=Europe%2FBerlin';
+  + '&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,precipitation,snowfall,weather_code&past_days=1&forecast_days=2&timezone=Europe%2FBerlin';
 
-async function loadWeather() {
+let weatherLoading = null; // Wetterbild und Glättehinweis teilen sich eine Abfrage
+function loadWeather() {
   try {
     const c = JSON.parse(sessionStorage.getItem('weather') || 'null');
-    if (c && Date.now() - c.at < 30 * 60e3) return c.data;
+    if (c && c.data.current && Date.now() - c.at < 30 * 60e3) return Promise.resolve(c.data);
   } catch (e) { /* kein Zwischenspeicher */ }
+  weatherLoading = weatherLoading || fetchWeather().finally(() => { weatherLoading = null; });
+  return weatherLoading;
+}
+
+async function fetchWeather() {
   const res = await fetch(WEATHER_URL);
   if (!res.ok) throw new Error('Wetter nicht erreichbar');
   const data = await res.json();
@@ -867,6 +875,18 @@ function morningCheck(data, now = new Date()) {
   }
   return r;
 }
+
+// Wetterbild oben auf „Fahrten“ (gezeichnet in wetterbild.js); ohne Wetterdaten verschwindet der Platzhalter
+async function showScene() {
+  const box = $app.querySelector('[data-scene]');
+  if (!box) return;
+  try {
+    const html = weatherScene((await loadWeather()).current);
+    if (box.sceneHtml !== html) { box.innerHTML = html; box.sceneHtml = html; } // unverändert: nicht neu anfahren
+  } catch (e) { if (!box.innerHTML) box.remove(); }
+}
+// App nach längerer Pause wieder geöffnet: Das Bild soll zum Wetter von jetzt passen
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') showScene(); });
 
 async function showWeather() {
   const box = $app.querySelector('[data-weather]');
@@ -1762,7 +1782,7 @@ function viewPrivacy() {
           Beim Laden der Karte wird deine IP-Adresse übertragen. Für Großbritannien gilt ein Angemessenheitsbeschluss der EU.</li>
         <li><strong>Push-Dienst deines Browsers</strong> (z. B. Google, Apple, Mozilla): nur wenn du Push einschaltest. Die Nachrichten
           werden verschlüsselt übertragen.</li>
-        <li><strong>Open-Meteo</strong> (open-meteo.com): Wetter- und Glättehinweis für die Jachenau. Dein Browser fragt dort nur die
+        <li><strong>Open-Meteo</strong> (open-meteo.com): Wetterbild und Glättehinweis für die Jachenau. Dein Browser fragt dort nur die
           Vorhersage für die Jachenau ab; dabei wird deine IP-Adresse übertragen, aber keine Daten aus deinem Konto.</li>
         <li><strong>Dein Kalender-Anbieter</strong> (z. B. Apple oder Google): nur wenn du das Kalender-Abo einschaltest. Er erhält Uhrzeit,
           Haltestellen und die Vornamen der Mitfahrenden, aber keine Telefonnummern oder Hinweise.</li>
